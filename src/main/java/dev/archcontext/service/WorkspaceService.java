@@ -17,6 +17,7 @@ public class WorkspaceService {
 
   public void init(Path root) throws IOException {
     Path dir = root.resolve(DIR);
+    boolean newWorkspace = !Files.exists(dir);
     Files.createDirectories(dir.resolve("specs"));
     Files.createDirectories(dir.resolve("adrs"));
     Files.createDirectories(dir.resolve("guidelines"));
@@ -29,8 +30,12 @@ public class WorkspaceService {
     if (Files.exists(gi)) lines.addAll(Files.readAllLines(gi));
     lines.add("local.yaml");
     lines.add("archcontext.db");
+    lines.add(WorkspaceFormatService.BACKUPS + "/");
+    lines.add(".migration.lock");
+    lines.add(".workspace-*.tmp");
     Files.write(
         gi, String.join(System.lineSeparator(), lines).concat(System.lineSeparator()).getBytes());
+    if (newWorkspace) new WorkspaceFormatService().initializeNew(root);
   }
 
   private void writeIfMissing(Path p, String s) throws IOException {

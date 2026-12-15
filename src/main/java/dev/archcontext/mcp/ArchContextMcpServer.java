@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JavaType;
 import dev.archcontext.BuildInfo;
 import dev.archcontext.domain.Models.*;
 import dev.archcontext.service.McpContextService;
+import dev.archcontext.service.WorkspaceFormatService;
+import dev.archcontext.service.ArchitectureContextService;
 import dev.archcontext.service.YamlWorkspaceWriter;
 import dev.archcontext.util.Json;
 import io.modelcontextprotocol.json.McpJsonMapper;
@@ -27,6 +29,7 @@ public class ArchContextMcpServer {
   private static final String JSON_MIME_TYPE = "application/json";
   static final int STRUCTURED_CONTENT_MAX_CHARS = 1_024;
 
+  private final Path root;
   private final McpContextService svc;
   private final YamlWorkspaceWriter writer;
   private final McpJsonMapper jsonMapper;
@@ -37,6 +40,7 @@ public class ArchContextMcpServer {
   }
 
   ArchContextMcpServer(Path root, McpJsonMapper jsonMapper) {
+    this.root = root;
     this.svc = new McpContextService(root);
     this.writer = new YamlWorkspaceWriter(root);
     this.jsonMapper = jsonMapper;
@@ -116,6 +120,41 @@ public class ArchContextMcpServer {
             "Return ArchContext MCP server build metadata, including jar version and commit.",
             strictObjectSchema(Map.of(), List.of()),
             args -> BuildInfo.current()),
+        tool(
+            "get_workspace_format",
+            "Return the workspace format and target architectural metamodel versions.",
+            strictObjectSchema(Map.of(), List.of()),
+            args -> {
+              try {
+                var format = new WorkspaceFormatService();
+                return Map.of("formatVersion", format.detect(root), "metamodel", "ArchiMate",
+                    "metamodelVersion", WorkspaceFormatService.METAMODEL_VERSION);
+              } catch (IOException e) {
+                throw new IllegalStateException(e);
+              }
+            }),
+        tool(
+            "get_architecture_context_for_spec",
+            "Return the ArchiMate 4 profile elements, explicit associations and provenance for one spec.",
+            strictObjectSchema(Map.of("specId", stringProperty("Spec id")), "specId"),
+            args -> {
+              try {
+                return new ArchitectureContextService().forSpec(root, requiredString(args, "specId"));
+              } catch (IOException e) {
+                throw new IllegalStateException(e);
+              }
+            }),
+        tool(
+            "get_architecture_element_context",
+            "Return one architectural element and its directly related elements.",
+            strictObjectSchema(Map.of("elementId", stringProperty("Architecture element id")), "elementId"),
+            args -> {
+              try {
+                return new ArchitectureContextService().forElement(root, requiredString(args, "elementId"));
+              } catch (IOException e) {
+                throw new IllegalStateException(e);
+              }
+            }),
         tool(
             "get_solution_context",
             "Return solution metadata, architecture principles, repositories, active specs, and"

@@ -1,5 +1,7 @@
 # ArchContext
 
+> Workspace format 1.0 targets ArchiMate 4 (C260) through an initial semantic profile. See [format versioning, migration, recovery and conformance scope](docs/workspace-format-1.0.md).
+
 ArchContext is a lightweight local MCP server for architecture context. It gives LLM coding agents structured access to solution descriptions, repository metadata, specs, ADRs, engineering guidelines, and implementation reviews without requiring a remote service or heavyweight framework.
 
 ## Why ArchContext exists

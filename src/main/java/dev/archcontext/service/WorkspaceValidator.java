@@ -83,6 +83,15 @@ public class WorkspaceValidator {
     List<String> errors = new ArrayList<>();
     List<String> warnings = new ArrayList<>();
     validateSchemaVersions(root, strict, errors, warnings);
+    if (Files.exists(root.resolve(WorkspaceService.DIR).resolve(WorkspaceFormatService.MANIFEST),
+        LinkOption.NOFOLLOW_LINKS)) {
+      try {
+        var manifest = new WorkspaceFormatService().read(root);
+        new ArchitectureContextService().validate(root, manifest);
+      } catch (IOException e) {
+        errors.add("Invalid architecture workspace: " + e.getMessage());
+      }
+    }
     try {
       Map<String, RepositoryDefinition> repositories =
           repositoryService.list(root).stream()

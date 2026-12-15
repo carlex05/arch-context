@@ -1,0 +1,10 @@
+formatVersion: "1.0"
+metamodel: ArchiMate
+metamodelVersion: "4"
+architecture:
+  elements:
+    - id: customer-experience
+      type: Capability
+      name: Customer experience
+      documentation: Support customers throughout their travel booking lifecycle.
+  relationships: []

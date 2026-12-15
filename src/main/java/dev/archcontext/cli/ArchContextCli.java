@@ -213,6 +213,7 @@ public class ArchContextCli implements Callable<Integer> {
       System.setProperty("org.slf4j.simpleLogger.logFile", "System.err");
       Path r = resolveRoot(workspaceRoot);
       new WorkspaceService().requireImportedWorkspace(r);
+      new WorkspaceFormatService().migrateOnStartup(r);
       new ArchContextMcpServer(r).run();
       return 0;
     }

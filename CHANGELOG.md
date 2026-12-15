@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Introduce workspace format 1.0 with ArchiMate 4 as the normative target and an initial validated semantic profile.
+- Automatically migrate unmanifested workspaces (0.1) on MCP startup, with a retained pre-migration backup and atomic manifest publication.
+- Add scoped MCP architecture context and format metadata tools. Full C260 conformance remains pending.
+
 All notable changes to ArchContext are documented in this file.
 
 ## Unreleased
