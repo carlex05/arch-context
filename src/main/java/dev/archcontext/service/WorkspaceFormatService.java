@@ -101,12 +101,16 @@ public final class WorkspaceFormatService {
   }
 
   public Manifest read(Path root) throws IOException {
+    return read(root,null);
+  }
+
+  Manifest read(Path root,Map<String,String> origins) throws IOException {
     Path file = root.resolve(WorkspaceService.DIR).resolve(MANIFEST);
     if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
       throw new IOException("Missing or non-regular workspace manifest: " + file);
     Manifest manifest = YAML.readValue(file.toFile(), Manifest.class);
     validate(manifest);
-    return ArchitectureSources.resolve(file.getParent(),manifest);
+    return ArchitectureSources.resolve(file.getParent(),manifest,origins);
   }
 
   /** New workspaces are initialized directly in 1.0; existing workspaces migrate at startup. */

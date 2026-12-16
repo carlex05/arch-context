@@ -1,0 +1,121 @@
+# Task context
+
+These read-only MCP tools select a temporary subgraph of an ArchiMate 4
+workspace. The traversal, detail and coverage policies belong to ArchContext.
+They never edit views, infer ownership from a repository name or write inferred
+relationships back to YAML.
+
+| Tool | Use |
+| --- | --- |
+| `get_task_context` | Select a task briefing, applicable rules, explicit evidence and gaps |
+| `assess_context` | Check evidence in the selected graph before requesting the full briefing |
+| `explain_context` | Inspect paths of alternating element and relationship IDs. Supply `elementId` for edge details |
+| `expand_context` | Return the requested element in full with roots, path and governance. Repeat selectors with `elementId` and `revision` |
+| `analyze_impact` | Traverse potential consumers and report measured outcomes. Omit `task` here and use `task: impact` for follow-ups |
+
+## Examples
+
+Start the MCP server after running `archcontext import --root examples/loyalty`.
+For `get_task_context` try the following arguments.
+
+```json
+{
+  "task": "implementation",
+  "requirementIds": ["credit"],
+  "stakeholders": ["Architect"],
+  "concerns": ["Customer retention"],
+  "detail": "overview",
+  "tokenBudget": 1500
+}
+```
+
+The trace viewpoint includes the app, requirement, outcome and goal. The
+example lacks acceptance and contract evidence. A valid path does not close
+those gaps. Pass the same arguments with the returned revision and
+`"elementId":"app"` to `expand_context`. The app profile and owner are now
+visible. Dropping an audience filter changes the scope and invalidates the
+revision. For the retention metric, call `analyze_impact` with
+`{"requirementIds":["credit"],"detail":"evidence"}`. An observation is not
+evidence of causation.
+
+With `examples/sample-workspace` use local requirement IDs within a spec.
+
+```json
+{
+  "task": "testing",
+  "specId": "SPEC-001",
+  "requirementIds": ["FR-001", "NFR-001"],
+  "repositoryId": "booking-api",
+  "detail": "implementation"
+}
+```
+
+Without a spec use architecture IDs, including generated IDs for projected
+requirements. Each request accepts 1–32 distinct requirements. A spec scopes
+local IDs and is not an implicit mapping to arbitrary native graph elements.
+Repository changes, criteria and components indicate documented scope.
+Only explicit model relationships establish realization.
+
+## Selection
+
+The default walk starts simultaneously at the selected requirements. It uses
+a stable breadth-first order, with relationship IDs breaking ties. The first
+path explains inclusion. The default `maxDepth` is 3 with a range of 0–8.
+A walk above 5,000 elements or 15,000 relationships fails with a scope error.
+
+- Implementation follows incoming realization to implementations, outgoing
+  realization toward goals, providers via incoming Serving, and downstream
+  Access, Flow and Triggering. Shared outcomes do not pull in sibling
+  requirements through reverse realization.
+- Design also traverses Serving toward consumers. Testing also follows
+  incoming Flow and Triggering. Impact follows those dependencies both ways
+  and includes Influence. Analysis focuses on motivation and strategy unless
+  a viewpoint, audience or custom traversal replaces this focus.
+- Association is excluded by default. Override the defaults with a nonempty
+  allowlist such as `"traversal":{"Realization":{"direction":"incoming","maxDepth":2}}`.
+  Directions are incoming, outgoing or both. Each rule limits total distance
+  from a root, subject to the global depth limit.
+- `viewpoint` accepts a viewpoint ID. Stakeholders and concerns match exact
+  labels. When several viewpoints qualify, each traversed edge and both
+  endpoint types must be permitted by at least one of them. The filter
+  concerns the model, not the rules or source documents. Use
+  `get_architecture_view` for a fixed membership list.
+- `domains` and `aspects` accept uppercase classifications from
+  `get_architecture_metamodel` and filter non-root nodes. A `plateauId`
+  requires explicit direct aggregation or composition for every selected
+  element, including roots. Query two plateaus separately to compare states.
+  Membership says nothing about actual deployment. SDD rules are current
+  workspace documents, not historical snapshots.
+- `includeDerived: true` adds proven conclusions over delivered edges, with
+  original evidence IDs. Coverage checks use the explicit graph only.
+  Relationships targeting relationships are reported as unsupported when
+  encountered. Existing inference limits still apply.
+
+## Response and limits
+
+Overview keeps roots and selected principles in full. Architecture adds
+motivation details and matching solution glossary entries. Design adds
+services, interfaces and scoped primary components. Implementation also
+offers affected component references. Evidence adds ADR rationale,
+consequences and measurement history. Other nodes are summaries until
+expanded. A summary is a disclosure convention, not access control.
+
+The revision hashes the resolved model, source mappings, selected SDD inputs
+and scope. It is not a Git commit or an atomic snapshot of concurrent disk
+edits. Requery after a revision mismatch. Detail and budget can change
+between requests. A revision is not an authorization token.
+
+`coverage: checks-passed` refers only to the configured checks. All tasks
+look for a goal. Design, implementation and testing check for acceptance,
+incoming realization and documented contracts. Impact checks observations.
+Review open questions, missing decisions, omitted counts and unsupported
+edges. A contract reference does not validate its contents. No tool reads
+application code, runs production telemetry or guarantees task readiness.
+
+`tokenBudget` defaults to 4,096 (128–100,000). The estimate is the compact
+JSON text size in UTF-8 bytes divided by three, rounded up. It excludes
+transport metadata and client formatting. Roots, applicable governance,
+requested expansions and measurement results may exceed the soft budget.
+Check `budgetExceeded` and `estimatedTokens`. Omitted nodes include up to ten
+suggested IDs when space permits. Increase the budget or narrow the request
+if necessary. Expansion returns a focused slice, not a second full briefing.

@@ -2,8 +2,10 @@
 
 ## Unreleased
 
+- Add task-scoped MCP queries, evidence paths, revision checks, governance and soft context budgets.
+
 - Add a typed metamodel, bounded multi-step inference, modular YAML, element profiles, business observations and a compliance report with a separate conformance gate.
-- Add five self-hosted specifications and a modular loyalty example.
+- Add six self-hosted specifications and a modular loyalty example.
 
 - Validate typed relationships, junctions, multiplicities and named views. Add scoped two-premise derivations, explicit component projections, native graph snapshots and a restricted AMEFF 3.1 XML adapter.
 - Exchange AMEFF 3.1 viewpoints and flat diagrams in both directions. Add optional offline XSD validation with `--schema-dir`.

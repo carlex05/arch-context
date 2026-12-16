@@ -7,6 +7,7 @@ import dev.archcontext.service.McpContextService;
 import dev.archcontext.service.WorkspaceFormatService;
 import dev.archcontext.service.ArchitectureContextService;
 import dev.archcontext.service.Metamodel;
+import dev.archcontext.service.TaskContextService;
 import dev.archcontext.service.YamlWorkspaceWriter;
 import dev.archcontext.util.Json;
 import io.modelcontextprotocol.json.McpJsonMapper;
@@ -116,6 +117,11 @@ public class ArchContextMcpServer {
 
   List<McpServerFeatures.SyncToolSpecification> toolSpecifications() {
     return List.of(
+        taskTool("get_task_context","Build a scoped briefing with evidence, governance, gaps and revision."),
+        taskTool("expand_context","Repeat the original task selectors with revision and elementId for full detail."),
+        taskTool("assess_context","Check modeled coverage and missing evidence for a task."),
+        taskTool("explain_context","Trace selected elements through explicit edge IDs, optionally for one elementId."),
+        taskTool("analyze_impact","Follow consumers and show measurements without assuming causation. Task is impact."),
         tool(
             "get_server_info",
             "Return ArchContext MCP server build metadata, including jar version and commit.",
@@ -1353,6 +1359,36 @@ public class ArchContextMcpServer {
         List.of(
             new McpSchema.TextResourceContents(
                 request.uri(), JSON_MIME_TYPE, content)));
+  }
+
+  private McpServerFeatures.SyncToolSpecification taskTool(String name,String description) {
+    var fields=new java.util.LinkedHashMap<String,Object>();
+    var required=new java.util.ArrayList<>(List.of("requirementIds"));
+    if (!name.equals("analyze_impact")) {
+      fields.put("task",Map.of("type","string","enum",List.of("implementation","design","analysis","testing","impact")));
+      required.add("task");
+    }
+    fields.put("requirementIds",Map.of("type","array","items",Map.of("type","string"),
+        "description","Architecture IDs or local requirement IDs with specId","minItems",1,"maxItems",32));
+    for (String key : List.of("specId","repositoryId","viewpoint","plateauId","revision","elementId"))
+      fields.put(key,stringProperty(key));
+    for (String key : List.of("stakeholders","concerns","domains","aspects"))
+      fields.put(key,Map.of("type","array","items",Map.of("type","string")));
+    fields.put("detail",Map.of("type","string","enum",List.of("overview","architecture","design","implementation","evidence")));
+    fields.put("maxDepth",integerProperty("0..8, default 3"));
+    fields.put("tokenBudget",integerProperty("Soft budget 128..100000, estimated UTF-8 bytes / 3"));
+    fields.put("includeDerived",booleanProperty("Return proven inferences on delivered edges"));
+    fields.put("traversal",Map.of("type","object","description","Allowlist keyed by ArchiMate relationship type",
+        "additionalProperties",strictObjectSchema(Map.of("direction",stringProperty("incoming, outgoing or both"),
+            "maxDepth",integerProperty("Maximum distance from a root, 1..8")),"direction","maxDepth")));
+    if (name.equals("expand_context")) required.addAll(List.of("revision","elementId"));
+    return tool(name,description,strictObjectSchema(fields,required),args->{
+      try {
+        return new TaskContextService().run(root,name,args);
+      } catch (IOException e) {
+        throw new IllegalArgumentException(e.getMessage(),e);
+      }
+    });
   }
 
   private McpServerFeatures.SyncToolSpecification tool(

@@ -11,7 +11,12 @@ final class ArchitectureSources {
   private ArchitectureSources() {}
 
   static Manifest resolve(Path dir, Manifest manifest) throws IOException {
+    return resolve(dir,manifest,null);
+  }
+
+  static Manifest resolve(Path dir,Manifest manifest,Map<String,String> origins) throws IOException {
     Architecture a = manifest.architecture();
+    index(a,WorkspaceFormatService.MANIFEST,origins);
     if (a.sources().isEmpty()) return manifest;
     Set<Path> files = new TreeSet<>();
     Path base = dir.toAbsolutePath().normalize();
@@ -47,6 +52,7 @@ final class ArchitectureSources {
       try {
         Architecture part=YAML.readValue(file.toFile(),Architecture.class);
         if (part==null || !part.sources().isEmpty()) throw new IOException("Invalid or nested source");
+        index(part,base.relativize(file).toString().replace('\\','/'),origins);
         if (part.elements()!=null) nodes.addAll(part.elements());
         if (part.relationships()!=null) edges.addAll(part.relationships());
         points.addAll(part.viewpoints());
@@ -59,6 +65,12 @@ final class ArchitectureSources {
     }
     return new Manifest(manifest.formatVersion(),manifest.metamodel(),manifest.metamodelVersion(),
         new Architecture(nodes,edges,points,views,List.of(),profiles,impacts));
+  }
+
+  private static void index(Architecture part,String file,Map<String,String> origins) {
+    if (origins==null) return;
+    if (part.elements()!=null) for (var e : part.elements()) if (e!=null) origins.put(e.id(),file);
+    if (part.relationships()!=null) for (var r : part.relationships()) if (r!=null) origins.put(r.id(),file);
   }
 
   private static void include(Set<Path> files, Path path) throws IOException {

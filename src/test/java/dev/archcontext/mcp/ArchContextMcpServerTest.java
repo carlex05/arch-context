@@ -53,6 +53,7 @@ class ArchContextMcpServerTest {
 
     assertEquals(
         Set.of(
+            "get_task_context","assess_context","expand_context","explain_context","analyze_impact",
             "get_server_info",
             "get_workspace_format",
             "get_architecture_metamodel",

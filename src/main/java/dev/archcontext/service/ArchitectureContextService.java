@@ -189,10 +189,14 @@ public final class ArchitectureContextService {
       String sourceId, String type, String name, String documentation, String document, String specId)
       throws IOException {
     if (blank(sourceId)) throw new IOException("Missing source id in " + document);
-    String id = "legacy-" + UUID.nameUUIDFromBytes(
-        (namespace.length() + ":" + namespace + ":" + sourceId).getBytes(StandardCharsets.UTF_8));
+    String id = projectedId(namespace,sourceId);
     elements.add(new Element(id, type, name, documentation));
     sources.add(new Provenance(id, document, sourceId, specId));
+  }
+
+  static String projectedId(String namespace,String sourceId) {
+    return "legacy-" + UUID.nameUUIDFromBytes(
+        (namespace.length() + ":" + namespace + ":" + sourceId).getBytes(StandardCharsets.UTF_8));
   }
 
   private static boolean blank(String s) { return s == null || s.isBlank(); }
