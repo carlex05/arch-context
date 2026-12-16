@@ -6,6 +6,7 @@
 - Add five self-hosted specifications and a modular loyalty example.
 
 - Validate typed relationships, junctions, multiplicities and named views. Add scoped two-premise derivations, explicit component projections, native graph snapshots and a restricted AMEFF 3.1 XML adapter.
+- Exchange AMEFF 3.1 viewpoints and flat diagrams in both directions. Add optional offline XSD validation with `--schema-dir`.
 
 - Introduce workspace format 1.0 with ArchiMate 4 as the normative target and an initial validated semantic profile.
 - Automatically migrate unmanifested workspaces (0.1) on MCP startup, with a retained pre-migration backup and atomic manifest publication.

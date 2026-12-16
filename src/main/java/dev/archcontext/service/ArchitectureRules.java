@@ -104,11 +104,19 @@ public final class ArchitectureRules {
       check(strings(p.stakeholders()) && strings(p.concerns()) && strings(p.elementTypes())
           && strings(p.relationshipTypes()) && ArchitectureContextService.TYPES.containsAll(p.elementTypes())
           && KINDS.containsAll(p.relationshipTypes()),"Invalid viewpoint: "+p.id());
+      check(strings(p.purposes()) && strings(p.content()),"Invalid viewpoint classification: "+p.id());
+      for (var entry : p.stakeholdersByConcern().entrySet())
+        check(p.concerns().contains(entry.getKey()) && strings(entry.getValue())
+            && p.stakeholders().containsAll(entry.getValue()),"Invalid concern audience: "+p.id());
     }
     Set<String> views = new HashSet<>();
     for (View v : model.views()) {
       check(v!=null && valid(v.id()) && views.add(v.id()) && viewpoints.containsKey(v.viewpoint())
           && strings(v.elements()) && strings(v.relationships()),"Invalid view: "+v);
+      check(valid(v.name()) && v.elements().containsAll(v.layout().keySet()),"Invalid view layout: "+v.id());
+      for (Bounds box : v.layout().values())
+        check(box!=null && box.x()>=0 && box.y()>=0 && box.width()>0 && box.height()>0,
+            "Invalid node bounds: "+v.id());
       Viewpoint p = viewpoints.get(v.viewpoint());
       Set<String> members = new HashSet<>(v.elements());
       members.addAll(v.relationships());

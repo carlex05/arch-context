@@ -14,12 +14,15 @@ architecture:
   viewpoints:
     - id: motivation
       name: Requirement to business goal
+      purposes: [Deciding, Informing]
+      content: [Coherence]
       stakeholders: [Product owner]
       concerns: [Customer retention]
       elementTypes: [Goal, Outcome, Requirement]
       relationshipTypes: [Realization]
   views:
     - id: loyalty-impact
+      name: Customer retention and points credit
       viewpoint: motivation
       elements: [credit, speed, retention]
       relationships: [realizes-speed, realizes-retention]

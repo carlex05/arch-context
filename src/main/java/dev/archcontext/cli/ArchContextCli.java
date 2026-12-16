@@ -171,20 +171,24 @@ public class ArchContextCli implements Callable<Integer> {
   static class ModelExport implements Callable<Integer> {
     @Option(names = "--root") Path root;
     @Option(names = "--output", required = true) Path output;
-    @Option(names = "--ameff", description = "Use the shared AMEFF 3.x subset instead of YAML")
+    @Option(names = "--ameff", description = "Use the shared AMEFF 3.1 subset instead of YAML")
     boolean xml;
+    @Option(names = "--schema-dir", description = "Validate XML using local AMEFF 3.1 schemas")
+    Path schemaDir;
     public Integer call() throws Exception {
-      new ArchitectureExchange().exportModel(resolveRoot(root), output, xml);
+      new ArchitectureExchange().exportModel(resolveRoot(root), output, xml, schemaDir);
       return 0;
     }
   }
 
-  @Command(name = "model-import", description = "Convert shared AMEFF 3.x XML to a new YAML manifest for review")
+  @Command(name = "model-import", description = "Convert shared AMEFF 3.1 XML to a new YAML manifest for review")
   static class ModelImport implements Callable<Integer> {
     @Option(names = "--input", required = true) Path input;
     @Option(names = "--output", required = true) Path output;
+    @Option(names = "--schema-dir", description = "Validate XML using local AMEFF 3.1 schemas")
+    Path schemaDir;
     public Integer call() throws Exception {
-      new ArchitectureExchange().importModel(input, output);
+      new ArchitectureExchange().importModel(input, output, schemaDir);
       return 0;
     }
   }

@@ -35,8 +35,27 @@ The [loyalty example](../examples/architecture-views/.archcontext/workspace.yaml
 connects a requirement to an outcome and a business goal. A view selects explicit
 element and relationship IDs. Its viewpoint states stakeholders, concerns and
 permitted concept types. IDs are unique across elements and relationships.
-A relationship needs both endpoints in the view. These are semantic views,
-without a graphical layout or a predefined catalogue of viewpoints.
+A relationship needs both endpoints in the view. A view may include a name and a layout
+keyed by element ID, for example `layout: {credit: {x: 30, y: 30, width: 170, height: 70}}`.
+The name defaults to the view ID. Layout is optional and has no bearing on inference.
+
+Describe the decision a view supports before selecting concepts. For example,
+use a viewpoint to show which requirements contribute to customer retention.
+Use `stakeholdersByConcern` to distinguish who needs to see each issue.
+
+```yaml
+stakeholders: [Product, Operations]
+concerns: [Retention, Processing time]
+stakeholdersByConcern:
+  Retention: [Product]
+  Processing time: [Product, Operations]
+purposes: [Deciding, Informing]
+content: [Coherence]
+```
+
+An omitted audience defaults to all listed stakeholders. An explicit empty list
+means none. The AMEFF adapter accepts Designing, Deciding and Informing as
+purposes and Details, Coherence and Overview as content classifications.
 
 The validator distinguishes direct, derived-only and forbidden combinations for
 Composition, Aggregation, Assignment, Realization, Serving, Access, Influence,
@@ -85,21 +104,41 @@ Run with the packaged CLI. Each output must be a new file.
 
 ```sh
 archcontext model-export --root examples/architecture-views --output graph.yaml
-archcontext model-export --root examples/sample-workspace --ameff --output model.xml
+archcontext model-export --root examples/architecture-views --ameff --output model.xml
 archcontext model-import --input model.xml --output candidate.yaml
 ```
 
 The native YAML snapshot materializes projected elements and retains the graph,
 multiplicities, viewpoints and views. Use it as a standalone graph. Do not copy
 it over a live manifest with the same SDD sources, which would duplicate IDs.
-It is not a backup of the SDD documents or provenance. For XML, the adapter
-supports only a common AMEFF 3.1 model subset. It exchanges graph IDs, types,
-single plain names and documentation, and unadorned edges. The outer model name
-and identifier are transport metadata. Import produces a candidate manifest
-for review, never a merge. Unsupported fields, views, 4-only types and
-multiplicities fail instead of being silently dropped. The reader performs
-profile checks, not full XSD validation. This is not a 4.x XML binding and
-compatibility with specific desktop importers remains unverified.
+It is not a backup of the SDD documents or provenance. Import produces a standalone
+candidate manifest for review and never merges into an existing workspace.
+
+### XML interoperability
+
+The AMEFF 3.1 adapter implements a subset of C19C, including model exchange
+(C19CA), viewpoint definitions (C19CB) and flat diagrams. The YAML vocabulary
+remains ArchiMate 4. XML carries shared concept IDs and types, single plain
+names, element documentation, unadorned edges, concerns with audiences,
+viewpoint classifications and allowed types. Diagrams require a viewpointRef
+and one node per displayed element. Node positions and sizes survive import.
+Export places nodes without coordinates on a grid. Visual IDs are generated.
+The outer model ID and name are transport metadata and are regenerated.
+Audience order and redundant overrides may be normalized.
+
+Use globally unique XML identifiers. Every stakeholder must belong to at least
+one concern. Unsupported content such as nested nodes, styles, localized labels,
+organization folders, profiles, impact records, multiplicities and types with
+no shared mapping causes an error. For example, a generic Service alone does
+not tell the adapter which 3.1 layer to use. Keep the YAML as the source of truth.
+
+For offline validation add `--schema-dir /path/to/schemas` to either XML command.
+Provide trusted copies of archimate3_Model.xsd, archimate3_View.xsd,
+archimate3_Diagram.xsd (3.1) and the W3C xml.xsd in that directory. The diagram
+schema includes the other two. Validation runs before output creation and
+does not fetch dependencies from XML URLs. Without this flag the adapter checks
+its supported subset and ArchiMate 4 rules only. XSD validity alone cannot
+guarantee equivalent semantics or acceptance by specific desktop tools.
 
 Existing principles, spec business goals and active functional/non-functional
 requirements are projected dynamically as Principle, Goal and Requirement.

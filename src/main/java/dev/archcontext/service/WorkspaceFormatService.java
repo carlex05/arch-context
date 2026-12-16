@@ -43,9 +43,31 @@ public final class WorkspaceFormatService {
       this(id, type, source, target, null, null);
     }
   }
-  public record View(String id, String viewpoint, List<String> elements, List<String> relationships) {}
+  public record Bounds(int x, int y, int width, int height) {}
+  public record View(String id, String viewpoint, List<String> elements, List<String> relationships,
+                     String name, Map<String,Bounds> layout) {
+    public View(String id,String viewpoint,List<String> elements,List<String> relationships) {
+      this(id,viewpoint,elements,relationships,null,null);
+    }
+    public View {
+      if (name==null) name=id;
+      if (layout==null) layout=Map.of();
+    }
+  }
   public record Viewpoint(String id, String name, List<String> stakeholders, List<String> concerns,
-                          List<String> elementTypes, List<String> relationshipTypes) {}
+                          List<String> elementTypes, List<String> relationshipTypes,
+                          Map<String,List<String>> stakeholdersByConcern,
+                          List<String> purposes, List<String> content) {
+    public Viewpoint(String id,String name,List<String> stakeholders,List<String> concerns,
+                     List<String> elementTypes,List<String> relationshipTypes) {
+      this(id,name,stakeholders,concerns,elementTypes,relationshipTypes,null,null,null);
+    }
+    public Viewpoint {
+      if (stakeholdersByConcern==null) stakeholdersByConcern=Map.of();
+      if (purposes==null) purposes=List.of();
+      if (content==null) content=List.of();
+    }
+  }
   public record Architecture(List<Element> elements, List<Relationship> relationships,
                              List<Viewpoint> viewpoints, List<View> views,
                              List<String> sources, List<Profile> profiles, List<Impact> impacts) {
