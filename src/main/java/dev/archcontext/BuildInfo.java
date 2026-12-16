@@ -36,7 +36,7 @@ public record BuildInfo(
     return new BuildInfo(
         value(properties, "groupId", "dev.archcontext"),
         value(properties, "artifactId", "archcontext"),
-        value(properties, "version", "0.2.0"),
+        value(properties, "version", "0.3.0-beta.1"),
         value(properties, "gitCommit", "unknown"),
         value(properties, "buildTimestamp", "unknown"));
   }

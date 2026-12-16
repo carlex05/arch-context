@@ -1,0 +1,33 @@
+name: Publish ArchContext beta
+on:
+  push:
+    branches: ['release/0.3.0-beta.1']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Test and package
+        run: |
+          mvn -B -ntp clean package -Dgit.commit="${GITHUB_SHA:0:12}"
+          cd target
+          cp archcontext.jar archcontext-0.3.0-beta.1.jar
+          java -jar archcontext-0.3.0-beta.1.jar --version | grep -F "0.3.0-beta.1+${GITHUB_SHA:0:12}"
+          sha256sum archcontext-0.3.0-beta.1.jar > archcontext-0.3.0-beta.1.jar.sha256
+      - name: Publish and verify the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.3.0-beta.1 --target "$GITHUB_SHA" --prerelease --latest=false --title 'ArchContext 0.3.0-beta.1' --notes-file docs/release-0.3.0-beta.1.md target/archcontext-0.3.0-beta.1.jar{,.sha256}
+          gh release download v0.3.0-beta.1 --dir verify
+          cd verify
+          sha256sum -c archcontext-0.3.0-beta.1.jar.sha256
+          java -jar archcontext-0.3.0-beta.1.jar --version

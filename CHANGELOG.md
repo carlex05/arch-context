@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0-beta.1
 
 - Add task-scoped MCP queries, evidence paths, revision checks, governance and soft context budgets.
 

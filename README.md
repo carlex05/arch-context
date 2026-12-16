@@ -107,7 +107,7 @@ java -jar target/archcontext.jar --version
 
 ## Easier local installation
 
-The recommended distribution path for `0.2.0` is a GitHub Release JAR plus the
+The recommended distribution path for `0.3.0-beta.1` is a GitHub Release JAR plus the
 local installer script. The installer copies the JAR to
 `~/.local/share/archcontext/archcontext.jar` and creates an `archcontext`
 wrapper in `~/.local/bin`.
@@ -123,7 +123,7 @@ archcontext --version
 Install from a release URL:
 
 ```bash
-scripts/install.sh --url https://github.com/<owner>/<repo>/releases/download/v0.2.0/archcontext-0.2.0.jar
+scripts/install.sh --url https://github.com/carlex05/arch-context/releases/download/v0.3.0-beta.1/archcontext-0.3.0-beta.1.jar
 archcontext --version
 ```
 
@@ -238,21 +238,21 @@ are developer-local or generated files and are ignored by `.archcontext/.gitigno
 2. Create the release artifact:
 
    ```bash
-   cp target/archcontext.jar target/archcontext-0.2.0.jar
-   sha256sum target/archcontext-0.2.0.jar > target/archcontext-0.2.0.jar.sha256
+   cp target/archcontext.jar target/archcontext-0.3.0-beta.1.jar
+   sha256sum target/archcontext-0.3.0-beta.1.jar > target/archcontext-0.3.0-beta.1.jar.sha256
    ```
 
 3. Push the release commit and tag:
 
    ```bash
-   git push origin main
-   git push origin v0.2.0
+   git push origin release/0.3.0-beta.1
+   git push origin v0.3.0-beta.1
    ```
 
-4. Create a GitHub Release for `v0.2.0` and upload:
+4. Create a GitHub prerelease for `v0.3.0-beta.1` and upload:
 
-   - `target/archcontext-0.2.0.jar`
-   - `target/archcontext-0.2.0.jar.sha256`
+   - `target/archcontext-0.3.0-beta.1.jar`
+   - `target/archcontext-0.3.0-beta.1.jar.sha256`
 
 5. Smoke test the downloaded artifact with `scripts/install.sh --url <release-jar-url>`.
 
