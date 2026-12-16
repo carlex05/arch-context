@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add a typed metamodel, bounded multi-step inference, modular YAML, element profiles, business observations and a compliance report with a separate conformance gate.
+- Add five self-hosted specifications and a modular loyalty example.
+
 - Validate typed relationships, junctions, multiplicities and named views. Add scoped two-premise derivations, explicit component projections, native graph snapshots and a restricted AMEFF 3.1 XML adapter.
 
 - Introduce workspace format 1.0 with ArchiMate 4 as the normative target and an initial validated semantic profile.

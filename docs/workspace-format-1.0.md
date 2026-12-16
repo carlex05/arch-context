@@ -47,11 +47,13 @@ integers, "*", "0..1", "1..*" or increasing ranges. Junctions need homogeneous
 incoming and outgoing links. Their terminal pairs must be legal directly.
 Do not place multiplicities on junction ends.
 
-Derivation is one step over pairs of explicit links between ordinary elements in
-a named view. DR1–DR8 and PDR1–PDR12 emit the rule and both premise IDs.
-Potential results require review. Results never modify the graph. The engine
-does not iterate to transitive closure or infer across junctions and links to
-links. This is a profile, not a claim of full C260 conformance or certification.
+Derivation combines pairs of links between ordinary elements in a named view.
+The engine iterates proven links to a bounded fixed point (default eight original
+edges, allowed 2–32). It returns one proof per conclusion, identified by original
+relationship IDs and the last rule. Potential results never become premises.
+Results never modify the graph. Inference excludes junctions and links to links.
+Very large searches fail with a request for a narrower view (5,000 facts or
+500,000 incident pairs per round). No full C260 conformance or certification claim.
 
 ### Sources and reproducibility
 
@@ -66,7 +68,16 @@ The parser checks its source digest. It does not retrieve the data at runtime.
 The Java rules use the model's declared types instead of RDF subclass reasoning.
 These independent resources are not endorsed by The Open Group. ArchiMate is a
 registered trademark of The Open Group. The Open Group retains its rights to C260.
-Comparison with the normative Appendix B remains outstanding.
+The 42 by 42 ordinary-element grid was checked independently against the C260
+evaluation copy, B.5, printed pages 140–145. Source types run across columns.
+The image comparison grouped matching glyphs, then visually checked ambiguous
+cells. No discrepancy was found for the ten symbols, with the shared aggregation
+and composition symbol expanded into two flags. A regression test hashes the
+19,404 ordered combinations (source, target, relationship, D/I/X, LF in UTF-8,
+sorted by source, target and relationship). This does not independently establish
+all contextual restrictions, relationship-to-relationship rules or graphics.
+The registry classification also draws on the [Linked.Archi ontology](https://meta.linked.archi/archimate4/onto/)
+by Kalin Maldzhanski, CC BY 4.0, adapted into Java enums.
 
 ### Exchange
 
@@ -138,3 +149,38 @@ All migration diagnostics go to stderr, preserving JSON-RPC on stdout.
 - `validate_workspace`: includes version and architecture model validation when a manifest exists.
 
 The architecture manifest is not exposed as raw YAML to agents.
+
+
+## Splitting a workspace and tracking results
+
+See the [modular loyalty example](../examples/loyalty/.archcontext/workspace.yaml).
+The manifest retains its existing format. Set architecture.sources to a list of
+explicit local YAML paths under architecture/ or patterns ending in /**/*.yaml.
+Keep elements and relationships as empty arrays if all concepts live in fragments.
+Each fragment contains architecture fields directly. Fragments can omit empty
+sections and cannot include more sources. Resolve references after loading all
+files in sorted order. Duplicates, symbolic links and paths outside architecture/
+are rejected. An undeclared file has no effect. YAML export flattens the graph.
+
+Element profiles declare a base type and optional fields of type string, number
+or boolean. A profiled node must keep that exact base type, so the relationship
+matrix still applies. These are ArchContext extensions. Relationship profiles
+and general customization rules are not implemented.
+
+Impacts refer to one Requirement and one Goal by ID. Baseline, target and
+observations share a metric and unit. Observations require increasing ISO dates,
+numeric values and evidence references. Optional specId and implementation are
+external references, not verified claims. The example uses fictional data.
+The service never concludes that a release caused an observation.
+
+- get_architecture_metamodel lists domains, aspects, connectors and links.
+- get_change_impact explores explicit neighbors in both directions (maxDepth 0–8).
+- get_business_impact reads measurement records by elementId.
+- derive_architecture_relationships accepts viewId, maxDepth and includePotential.
+- compliance --standard archimate --version 4 --root examples/loyalty prints JSON.
+  Add --report with a fresh file path to save it. Exit 1 indicates an invalid
+  architecture workspace. --require-conformance exits 2 for a valid workspace
+  until full conformance is verified. This is separate from application --version.
+
+The repository itself is an ArchContext workspace. Its five SPEC-AM4 documents
+describe the development contract. Use import --root . before starting MCP.

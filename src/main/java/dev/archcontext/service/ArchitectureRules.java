@@ -13,7 +13,7 @@ public final class ArchitectureRules {
   private static final List<String> STRUCT = List.of("Realization","Assignment","Aggregation","Composition");
   private static final List<String> DEP = List.of("Association","Influence","Access","Serving");
   private static final Set<String> DYNAMIC = Set.of("Triggering","Flow");
-  private static final Set<String> KINDS = new HashSet<>();
+  private static final Set<String> KINDS = Metamodel.LINKS;
   private static final Map<String,Boolean> TABLE = load();
 
   private static Map<String,Boolean> load() {
@@ -23,7 +23,10 @@ public final class ArchitectureRules {
       for (String line; (line = reader.readLine()) != null;) {
         if (line.startsWith("#")) continue;
         String[] parts = line.split(" ");
-        KINDS.add(parts[1]);
+        if (parts.length!=4 || !KINDS.contains(parts[1]) || !Set.of("D","I").contains(parts[3])
+            || !(Metamodel.TYPES.containsKey(parts[0]) || LINK.equals(parts[0]))
+            || !(Metamodel.TYPES.containsKey(parts[2]) || Set.of("ModelConcept","Element",LINK).contains(parts[2])))
+          throw new IllegalStateException("Invalid relationship table row: "+line);
         table.put(parts[0]+" "+parts[1]+" "+parts[2], parts[3].equals("D"));
       }
     } catch (IOException e) { throw new UncheckedIOException(e); }
@@ -59,6 +62,7 @@ public final class ArchitectureRules {
 
   static void validate(List<Element> elements, List<Relationship> edges, Architecture model)
       throws IOException {
+    ArchitectureExtensions.validate(model,elements);
     Map<String,String> types = new HashMap<>();
     for (Element e : elements) types.put(e.id(), e.type());
     Map<String,Relationship> links = new HashMap<>();
@@ -162,6 +166,8 @@ public final class ArchitectureRules {
       incident.computeIfAbsent(r.source(),k->new ArrayList<>()).add(r);
       incident.computeIfAbsent(r.target(),k->new ArrayList<>()).add(r);
     }
+    if (incident.values().stream().mapToLong(g -> (long)g.size()*g.size()).sum()>500_000)
+      throw new IllegalArgumentException("Narrow the view: too many inference pairs");
     for (var group : incident.values()) for (var x : group) for (var y : group) {
       if (x==y) continue;
       String a=x.source(), b=x.target(), c=y.target(), d=y.source(), s=x.type(), t=y.type();
@@ -210,13 +216,15 @@ public final class ArchitectureRules {
     return List.copyOf(result);
   }
 
-  private static final Set<String> PASSIVE = Set.of("BusinessObject","DataObject","Artifact","Material","Deliverable");
+  private static boolean passive(String type) {
+    return Metamodel.TYPES.get(type).aspect()==Metamodel.Aspect.PASSIVE;
+  }
 
   private static String domain(String type) {
-    return switch(type) {
-      case "Stakeholder","Driver","Assessment","Goal","Outcome","Principle","Requirement","Meaning","Value" -> "M";
-      case "Resource","Capability","ValueStream","CourseOfAction" -> "S";
-      case "WorkPackage","Deliverable","Plateau" -> "I";
+    return switch(Metamodel.TYPES.get(type).domain()) {
+      case MOTIVATION -> "M";
+      case STRATEGY -> "S";
+      case IMPLEMENTATION_MIGRATION -> "I";
       default -> "C";
     };
   }
@@ -228,10 +236,10 @@ public final class ArchitectureRules {
     if (migration && Set.of("Grouping","Location").contains(via)) return false;
     if (kind.equals("Association")) return true;
     if (kind.equals("Influence") && !c.equals("M")) return false;
-    if (kind.equals("Access") && !PASSIVE.contains(target)) return false;
-    if (PASSIVE.contains(source) && !kind.equals("Realization")
-        && (PASSIVE.contains(target) || !kind.equals("Influence"))) return false;
-    if (!PASSIVE.contains(source) && PASSIVE.contains(target)
+    if (kind.equals("Access") && !passive(target)) return false;
+    if (passive(source) && !kind.equals("Realization")
+        && (passive(target) || !kind.equals("Influence"))) return false;
+    if (!passive(source) && passive(target)
         && !Set.of("Access","Assignment").contains(kind)) return false;
     if (a.equals(c)) return true;
     if (c.equals("M")) return Set.of("Assignment","Realization","Influence").contains(kind);

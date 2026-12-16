@@ -20,7 +20,8 @@ public final class ArchitectureExchange {
     Manifest manifest = new WorkspaceFormatService().read(root);
     var context = new ArchitectureContextService().model(root,manifest);
     Architecture graph = new Architecture(context.elements(),context.relationships(),
-        manifest.architecture().viewpoints(),manifest.architecture().views());
+        manifest.architecture().viewpoints(),manifest.architecture().views(),List.of(),
+        manifest.architecture().profiles(),manifest.architecture().impacts());
     byte[] data = xml ? xml(graph) : YAML.writeValueAsBytes(wrap(graph));
     writeNew(output,data);
   }
@@ -87,6 +88,9 @@ public final class ArchitectureExchange {
   }
 
   private static void compatible(Architecture graph) throws IOException {
+    if (!graph.profiles().isEmpty() || !graph.impacts().isEmpty()
+        || graph.elements().stream().anyMatch(e -> e.profile()!=null || !e.attributes().isEmpty()))
+      throw new IOException("Profiles and impact data require native YAML exchange");
     if (!graph.viewpoints().isEmpty() || !graph.views().isEmpty())
       throw new IOException("View definitions require native YAML exchange");
     Set<String> ids = new HashSet<>(Set.of("archcontext-model"));

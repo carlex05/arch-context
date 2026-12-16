@@ -1,0 +1,15 @@
+schemaVersion: "1.1"
+spec:
+  id: SPEC-AM4-005
+  title: "Modular YAML workspace"
+  status: active
+  owner: archcontext
+  problem: "One large manifest creates unrelated merge conflicts."
+  businessGoal: "Allow independent editing and lossless legacy startup."
+  affectedRepositories: [arch-context]
+  functionalRequirements:
+    - id: FR-001
+      description: "Resolve explicit architecture files in deterministic order, rejecting symlinks, duplicate inputs and invalid references."
+  acceptanceCriteria:
+    - id: AC-001
+      description: "Inline and split models yield equivalent facts. Repeated startup preserves source bytes and creates one legacy backup."

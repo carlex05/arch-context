@@ -25,7 +25,18 @@ public final class WorkspaceFormatService {
       .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
       .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 
-  public record Element(String id, String type, String name, String documentation) {}
+  public record Profile(String id, String baseType, Map<String,String> attributes) {}
+  public record Observation(String date, java.math.BigDecimal value, String evidence) {}
+  public record Impact(String id, String requirementId, String goalId, String metric, String unit,
+                       java.math.BigDecimal baseline, java.math.BigDecimal target,
+                       List<Observation> observations, String specId, String implementation) {}
+  public record Element(String id, String type, String name, String documentation,
+                        String profile, Map<String,Object> attributes) {
+    public Element(String id,String type,String name,String documentation) {
+      this(id,type,name,documentation,null,Map.of());
+    }
+    public Element { attributes = attributes==null ? Map.of() : attributes; }
+  }
   public record Relationship(String id, String type, String source, String target,
       String sourceMultiplicity, String targetMultiplicity) {
     public Relationship(String id, String type, String source, String target) {
@@ -36,8 +47,16 @@ public final class WorkspaceFormatService {
   public record Viewpoint(String id, String name, List<String> stakeholders, List<String> concerns,
                           List<String> elementTypes, List<String> relationshipTypes) {}
   public record Architecture(List<Element> elements, List<Relationship> relationships,
-                             List<Viewpoint> viewpoints, List<View> views) {
+                             List<Viewpoint> viewpoints, List<View> views,
+                             List<String> sources, List<Profile> profiles, List<Impact> impacts) {
+    public Architecture(List<Element> elements,List<Relationship> relationships,
+                        List<Viewpoint> viewpoints,List<View> views) {
+      this(elements,relationships,viewpoints,views,List.of(),List.of(),List.of());
+    }
     public Architecture {
+      sources = sources==null ? List.of() : sources;
+      profiles = profiles==null ? List.of() : profiles;
+      impacts = impacts==null ? List.of() : impacts;
       viewpoints = viewpoints == null ? List.of() : viewpoints;
       views = views == null ? List.of() : views;
     }
@@ -65,7 +84,7 @@ public final class WorkspaceFormatService {
       throw new IOException("Missing or non-regular workspace manifest: " + file);
     Manifest manifest = YAML.readValue(file.toFile(), Manifest.class);
     validate(manifest);
-    return manifest;
+    return ArchitectureSources.resolve(file.getParent(),manifest);
   }
 
   /** New workspaces are initialized directly in 1.0; existing workspaces migrate at startup. */

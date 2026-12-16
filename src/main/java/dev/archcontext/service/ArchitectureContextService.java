@@ -14,15 +14,7 @@ import java.util.*;
  */
 public final class ArchitectureContextService {
   // A conservative subset, not a claim of full C260 language/tool conformance.
-  static final Set<String> TYPES = Set.of(
-      "Stakeholder", "Driver", "Assessment", "Goal", "Outcome", "Principle", "Requirement",
-      "Meaning", "Value", "Resource", "Capability", "ValueStream", "CourseOfAction",
-      "Role", "Path", "Collaboration", "Process", "Function", "Service", "Event",
-      "BusinessActor", "BusinessInterface", "BusinessObject", "Product",
-      "ApplicationComponent", "ApplicationInterface", "DataObject",
-      "Node", "Device", "SystemSoftware", "TechnologyInterface", "CommunicationNetwork",
-      "Artifact", "Equipment", "Facility", "DistributionNetwork", "Material",
-      "Deliverable", "WorkPackage", "Plateau", "Grouping", "Location", "AndJunction", "OrJunction");
+  static final Set<String> TYPES = Metamodel.TYPES.keySet();
   private final YamlMapper yaml = new YamlMapper();
 
   public record Provenance(String elementId, String document, String sourceId, String specId) {}
@@ -61,7 +53,39 @@ public final class ArchitectureContextService {
   }
 
   public List<ArchitectureRules.Inference> derive(Path root, String id) throws IOException {
-    return ArchitectureRules.derive(forView(root, id));
+    return derive(root,id,8,true);
+  }
+
+  public List<ArchitectureRules.Inference> derive(Path root,String id,int depth,boolean potential)
+      throws IOException {
+    return InferenceEngine.derive(forView(root,id),depth,potential);
+  }
+
+  public List<Impact> businessImpact(Path root,String elementId) throws IOException {
+    Manifest manifest = new WorkspaceFormatService().read(root);
+    var all=model(root,manifest);
+    if (all.elements().stream().noneMatch(e -> e.id().equals(elementId)))
+      throw new IllegalArgumentException("Unknown element: "+elementId);
+    return manifest.architecture().impacts().stream()
+        .filter(i -> elementId.equals(i.goalId()) || elementId.equals(i.requirementId())).toList();
+  }
+
+  public Context neighborhood(Path root,String id,int depth) throws IOException {
+    if (depth<0 || depth>8) throw new IllegalArgumentException("maxDepth must be 0..8");
+    var all=model(root,new WorkspaceFormatService().read(root));
+    var seed=all.elements().stream().filter(e -> id.equals(e.id())).findFirst()
+        .orElseThrow(() -> new IllegalArgumentException("Unknown element: "+id));
+    Context result=new Context(all.metamodelVersion(),List.of(seed),List.of(),
+        all.provenance().stream().filter(p -> id.equals(p.elementId())).toList());
+    Set<String> ids=new HashSet<>(Set.of(id));
+    for (int step=0;step<depth;step++) {
+      result=select(all,ids);
+      int before=ids.size();
+      result.elements().forEach(e -> ids.add(e.id()));
+      result.relationships().forEach(r -> ids.add(r.id()));
+      if (before==ids.size()) break;
+    }
+    return result;
   }
 
   private Context select(Context all, Set<String> seeds) {

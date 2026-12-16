@@ -1,0 +1,15 @@
+schemaVersion: "1.1"
+spec:
+  id: SPEC-AM4-004
+  title: "Explainable inference"
+  status: active
+  owner: archcontext
+  problem: "Two-premise answers miss indirect business dependencies."
+  businessGoal: "Trace multi-step links to their supporting evidence."
+  affectedRepositories: [arch-context]
+  functionalRequirements:
+    - id: FR-001
+      description: "Combine proven links within a view up to a requested depth and never chain potential conclusions."
+  acceptanceCriteria:
+    - id: AC-001
+      description: "A three-edge realization chain yields the original three evidence IDs at depth three but not depth two."

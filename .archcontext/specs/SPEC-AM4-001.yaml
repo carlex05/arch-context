@@ -1,0 +1,15 @@
+schemaVersion: "1.1"
+spec:
+  id: SPEC-AM4-001
+  title: "Conformance evidence"
+  status: active
+  owner: archcontext
+  problem: "A passing build can be mistaken for full C260 conformance."
+  businessGoal: "Make the limits of architecture checks auditable."
+  affectedRepositories: [arch-context]
+  functionalRequirements:
+    - id: FR-001
+      description: "Report workspace validity separately from normative coverage and expose pending checks."
+  acceptanceCriteria:
+    - id: AC-001
+      description: "A valid workspace passes validation but fails the strict conformance gate until independent verification."

@@ -1,0 +1,15 @@
+schemaVersion: "1.1"
+spec:
+  id: SPEC-AM4-002
+  title: "Architecture type registry"
+  status: active
+  owner: archcontext
+  problem: "A free-text type can be classified inconsistently across tools."
+  businessGoal: "Ensure clients and validation use the same domain vocabulary."
+  affectedRepositories: [arch-context]
+  functionalRequirements:
+    - id: FR-001
+      description: "Provide typed domain and aspect descriptors for each supported element and connector."
+  acceptanceCriteria:
+    - id: AC-001
+      description: "The MCP registry exposes 42 elements, two junction kinds and 11 relationship families."

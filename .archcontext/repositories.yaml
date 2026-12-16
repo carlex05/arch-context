@@ -1,0 +1,7 @@
+schemaVersion: "1.1"
+repositories:
+  - id: arch-context
+    name: ArchContext
+    path: .
+    type: backend
+    language: java

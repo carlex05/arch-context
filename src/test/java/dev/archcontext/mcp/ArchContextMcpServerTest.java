@@ -55,6 +55,9 @@ class ArchContextMcpServerTest {
         Set.of(
             "get_server_info",
             "get_workspace_format",
+            "get_architecture_metamodel",
+            "get_change_impact",
+            "get_business_impact",
             "get_architecture_view",
             "derive_architecture_relationships",
             "get_architecture_context_for_spec",

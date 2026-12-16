@@ -6,6 +6,7 @@ import dev.archcontext.domain.Models.*;
 import dev.archcontext.service.McpContextService;
 import dev.archcontext.service.WorkspaceFormatService;
 import dev.archcontext.service.ArchitectureContextService;
+import dev.archcontext.service.Metamodel;
 import dev.archcontext.service.YamlWorkspaceWriter;
 import dev.archcontext.util.Json;
 import io.modelcontextprotocol.json.McpJsonMapper;
@@ -135,11 +136,15 @@ public class ArchContextMcpServer {
             }),
         tool(
             "derive_architecture_relationships",
-            "Return two-step derivations and potential candidates with supporting relationship IDs for one view.",
-            strictObjectSchema(Map.of("viewId", stringProperty("Architecture view id")), "viewId"),
+            "Return bounded derivations with original evidence IDs. Potential candidates are never premises.",
+            strictObjectSchema(Map.of("viewId", stringProperty("Architecture view id"),
+                "maxDepth", integerProperty("Maximum original edges, 2..32, default 8"),
+                "includePotential", booleanProperty("Include review candidates, default true")), "viewId"),
             args -> {
               try {
-                return new ArchitectureContextService().derive(root, requiredString(args, "viewId"));
+                return new ArchitectureContextService().derive(root, requiredString(args, "viewId"),
+                    optionalIntOrDefault(args,"maxDepth",8),
+                    !args.containsKey("includePotential") || bool(args.get("includePotential")));
               } catch (IOException e) {
                 throw new IllegalStateException(e);
               }
@@ -162,6 +167,34 @@ public class ArchContextMcpServer {
             args -> {
               try {
                 return new ArchitectureContextService().forSpec(root, requiredString(args, "specId"));
+              } catch (IOException e) {
+                throw new IllegalStateException(e);
+              }
+            }),
+        tool(
+            "get_architecture_metamodel",
+            "List supported element types with their domains, aspects and relationship vocabulary.",
+            strictObjectSchema(Map.of(),List.of()),args -> Metamodel.describe()),
+        tool(
+            "get_business_impact",
+            "Read targets and observations for a goal or requirement. Observations do not establish attribution.",
+            strictObjectSchema(Map.of("elementId",stringProperty("Goal or requirement id")),"elementId"),
+            args -> {
+              try {
+                return new ArchitectureContextService().businessImpact(root,requiredString(args,"elementId"));
+              } catch (IOException e) {
+                throw new IllegalStateException(e);
+              }
+            }),
+        tool(
+            "get_change_impact",
+            "Explore explicit incoming and outgoing dependencies by distance. This does not predict causal effects.",
+            strictObjectSchema(Map.of("elementId",stringProperty("Starting element"),
+                "maxDepth",integerProperty("Number of hops, 0..8, default 2")),"elementId"),
+            args -> {
+              try {
+                return new ArchitectureContextService().neighborhood(root,requiredString(args,"elementId"),
+                    optionalIntOrDefault(args,"maxDepth",2));
               } catch (IOException e) {
                 throw new IllegalStateException(e);
               }

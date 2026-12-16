@@ -24,6 +24,7 @@ import picocli.CommandLine.*;
       ArchContextCli.ModelExport.class,
       ArchContextCli.ModelImport.class,
       ArchContextCli.Doctor.class,
+      ArchContextCli.Compliance.class,
       ArchContextCli.Mcp.class
     })
 public class ArchContextCli implements Callable<Integer> {
@@ -185,6 +186,25 @@ public class ArchContextCli implements Callable<Integer> {
     public Integer call() throws Exception {
       new ArchitectureExchange().importModel(input, output);
       return 0;
+    }
+  }
+
+  @Command(name = "compliance", description = "Check an architecture workspace and report remaining conformance gaps")
+  static class Compliance implements Callable<Integer> {
+    @Option(names = "--root") Path root;
+    @Option(names = "--standard", defaultValue = "archimate") String standard;
+    @Option(names = "--version", defaultValue = "4") String version;
+    @Option(names = "--report") Path report;
+    @Option(names = "--require-conformance") boolean requireConformance;
+    public Integer call() throws Exception {
+      if (!"archimate".equalsIgnoreCase(standard) || !"4".equals(version))
+        throw new IllegalArgumentException("Only ArchiMate 4 is supported");
+      var result=new ComplianceReport().inspect(resolveRoot(root));
+      String json=dev.archcontext.util.Json.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(result);
+      if (report==null) System.out.println(json);
+      else Files.writeString(report,json+"\n",StandardOpenOption.CREATE_NEW);
+      if (!result.workspaceValid()) return 1;
+      return requireConformance && !result.conformanceVerified() ? 2 : 0;
     }
   }
 

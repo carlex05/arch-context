@@ -1,6 +1,6 @@
 # ArchContext
 
-> Workspace format 1.0 targets ArchiMate 4 (C260) through an initial semantic profile. See [format versioning, migration, recovery and conformance scope](docs/workspace-format-1.0.md).
+> Workspace format 1.0 targets ArchiMate 4 (C260) through a semantic profile with typed relationships, modular YAML, bounded inference and impact records. See [format versioning, migration, recovery and conformance scope](docs/workspace-format-1.0.md).
 
 ArchContext is a lightweight local MCP server for architecture context. It gives LLM coding agents structured access to solution descriptions, repository metadata, specs, ADRs, engineering guidelines, and implementation reviews without requiring a remote service or heavyweight framework.
 
@@ -1140,3 +1140,20 @@ ArchContext is local-only.
 - `.archcontext/archcontext.db` is a generated local index and should not be treated as a trusted shared artifact.
 
 In MCP mode, diagnostics and logs must go to stderr or a file. stdout is reserved exclusively for MCP protocol messages so stdio clients can parse the stream safely.
+
+
+## Try the architecture profile
+
+Use the [Loyalty example](examples/loyalty/.archcontext/workspace.yaml) to explore
+a service, a requirement, an outcome and a retention goal. All figures are fictional.
+
+```sh
+archcontext compliance --root examples/loyalty
+archcontext import --root examples/loyalty
+archcontext mcp --root examples/loyalty
+```
+
+Query `derive_architecture_relationships` with `{"viewId":"loyalty","maxDepth":3}`
+and `get_business_impact` with `{"elementId":"retention"}`. The first reports a
+structural path. The second reports measurements, without causal attribution.
+See [workspace format](docs/workspace-format-1.0.md) for limits and recovery.
