@@ -4,6 +4,10 @@ import com.fasterxml.jackson.databind.JavaType;
 import dev.archcontext.BuildInfo;
 import dev.archcontext.domain.Models.*;
 import dev.archcontext.service.McpContextService;
+import dev.archcontext.service.WorkspaceFormatService;
+import dev.archcontext.service.ArchitectureContextService;
+import dev.archcontext.service.Metamodel;
+import dev.archcontext.service.TaskContextService;
 import dev.archcontext.service.YamlWorkspaceWriter;
 import dev.archcontext.util.Json;
 import io.modelcontextprotocol.json.McpJsonMapper;
@@ -27,6 +31,7 @@ public class ArchContextMcpServer {
   private static final String JSON_MIME_TYPE = "application/json";
   static final int STRUCTURED_CONTENT_MAX_CHARS = 1_024;
 
+  private final Path root;
   private final McpContextService svc;
   private final YamlWorkspaceWriter writer;
   private final McpJsonMapper jsonMapper;
@@ -37,6 +42,7 @@ public class ArchContextMcpServer {
   }
 
   ArchContextMcpServer(Path root, McpJsonMapper jsonMapper) {
+    this.root = root;
     this.svc = new McpContextService(root);
     this.writer = new YamlWorkspaceWriter(root);
     this.jsonMapper = jsonMapper;
@@ -111,11 +117,105 @@ public class ArchContextMcpServer {
 
   List<McpServerFeatures.SyncToolSpecification> toolSpecifications() {
     return List.of(
+        taskTool("get_task_context","Build a scoped briefing with evidence, governance, gaps and revision."),
+        taskTool("expand_context","Repeat the original task selectors with revision and elementId for full detail."),
+        taskTool("assess_context","Check modeled coverage and missing evidence for a task."),
+        taskTool("explain_context","Trace selected elements through explicit edge IDs, optionally for one elementId."),
+        taskTool("analyze_impact","Follow consumers and show measurements without assuming causation. Task is impact."),
         tool(
             "get_server_info",
             "Return ArchContext MCP server build metadata, including jar version and commit.",
             strictObjectSchema(Map.of(), List.of()),
             args -> BuildInfo.current()),
+        tool(
+            "get_workspace_format",
+            "Return the workspace format and target architectural metamodel versions.",
+            strictObjectSchema(Map.of(), List.of()),
+            args -> {
+              try {
+                var format = new WorkspaceFormatService();
+                return Map.of("formatVersion", format.detect(root), "metamodel", "ArchiMate",
+                    "metamodelVersion", WorkspaceFormatService.METAMODEL_VERSION);
+              } catch (IOException e) {
+                throw new IllegalStateException(e);
+              }
+            }),
+        tool(
+            "derive_architecture_relationships",
+            "Return bounded derivations with original evidence IDs. Potential candidates are never premises.",
+            strictObjectSchema(Map.of("viewId", stringProperty("Architecture view id"),
+                "maxDepth", integerProperty("Maximum original edges, 2..32, default 8"),
+                "includePotential", booleanProperty("Include review candidates, default true")), "viewId"),
+            args -> {
+              try {
+                return new ArchitectureContextService().derive(root, requiredString(args, "viewId"),
+                    optionalIntOrDefault(args,"maxDepth",8),
+                    !args.containsKey("includePotential") || bool(args.get("includePotential")));
+              } catch (IOException e) {
+                throw new IllegalStateException(e);
+              }
+            }),
+        tool(
+            "get_architecture_view",
+            "Return the elements, relationships and provenance of a named architecture view.",
+            strictObjectSchema(Map.of("viewId", stringProperty("Architecture view id")), "viewId"),
+            args -> {
+              try {
+                return new ArchitectureContextService().forView(root, requiredString(args, "viewId"));
+              } catch (IOException e) {
+                throw new IllegalStateException(e);
+              }
+            }),
+        tool(
+            "get_architecture_context_for_spec",
+            "Return the ArchiMate 4 profile elements, explicit relationships and provenance for one spec.",
+            strictObjectSchema(Map.of("specId", stringProperty("Spec id")), "specId"),
+            args -> {
+              try {
+                return new ArchitectureContextService().forSpec(root, requiredString(args, "specId"));
+              } catch (IOException e) {
+                throw new IllegalStateException(e);
+              }
+            }),
+        tool(
+            "get_architecture_metamodel",
+            "List supported element types with their domains, aspects and relationship vocabulary.",
+            strictObjectSchema(Map.of(),List.of()),args -> Metamodel.describe()),
+        tool(
+            "get_business_impact",
+            "Read targets and observations for a goal or requirement. Observations do not establish attribution.",
+            strictObjectSchema(Map.of("elementId",stringProperty("Goal or requirement id")),"elementId"),
+            args -> {
+              try {
+                return new ArchitectureContextService().businessImpact(root,requiredString(args,"elementId"));
+              } catch (IOException e) {
+                throw new IllegalStateException(e);
+              }
+            }),
+        tool(
+            "get_change_impact",
+            "Explore explicit incoming and outgoing dependencies by distance. This does not predict causal effects.",
+            strictObjectSchema(Map.of("elementId",stringProperty("Starting element"),
+                "maxDepth",integerProperty("Number of hops, 0..8, default 2")),"elementId"),
+            args -> {
+              try {
+                return new ArchitectureContextService().neighborhood(root,requiredString(args,"elementId"),
+                    optionalIntOrDefault(args,"maxDepth",2));
+              } catch (IOException e) {
+                throw new IllegalStateException(e);
+              }
+            }),
+        tool(
+            "get_architecture_element_context",
+            "Return one architectural element and its directly related elements.",
+            strictObjectSchema(Map.of("elementId", stringProperty("Architecture element id")), "elementId"),
+            args -> {
+              try {
+                return new ArchitectureContextService().forElement(root, requiredString(args, "elementId"));
+              } catch (IOException e) {
+                throw new IllegalStateException(e);
+              }
+            }),
         tool(
             "get_solution_context",
             "Return solution metadata, architecture principles, repositories, active specs, and"
@@ -1259,6 +1359,36 @@ public class ArchContextMcpServer {
         List.of(
             new McpSchema.TextResourceContents(
                 request.uri(), JSON_MIME_TYPE, content)));
+  }
+
+  private McpServerFeatures.SyncToolSpecification taskTool(String name,String description) {
+    var fields=new java.util.LinkedHashMap<String,Object>();
+    var required=new java.util.ArrayList<>(List.of("requirementIds"));
+    if (!name.equals("analyze_impact")) {
+      fields.put("task",Map.of("type","string","enum",List.of("implementation","design","analysis","testing","impact")));
+      required.add("task");
+    }
+    fields.put("requirementIds",Map.of("type","array","items",Map.of("type","string"),
+        "description","Architecture IDs or local requirement IDs with specId","minItems",1,"maxItems",32));
+    for (String key : List.of("specId","repositoryId","viewpoint","plateauId","revision","elementId"))
+      fields.put(key,stringProperty(key));
+    for (String key : List.of("stakeholders","concerns","domains","aspects"))
+      fields.put(key,Map.of("type","array","items",Map.of("type","string")));
+    fields.put("detail",Map.of("type","string","enum",List.of("overview","architecture","design","implementation","evidence")));
+    fields.put("maxDepth",integerProperty("0..8, default 3"));
+    fields.put("tokenBudget",integerProperty("Soft budget 128..100000, estimated UTF-8 bytes / 3"));
+    fields.put("includeDerived",booleanProperty("Return proven inferences on delivered edges"));
+    fields.put("traversal",Map.of("type","object","description","Allowlist keyed by ArchiMate relationship type",
+        "additionalProperties",strictObjectSchema(Map.of("direction",stringProperty("incoming, outgoing or both"),
+            "maxDepth",integerProperty("Maximum distance from a root, 1..8")),"direction","maxDepth")));
+    if (name.equals("expand_context")) required.addAll(List.of("revision","elementId"));
+    return tool(name,description,strictObjectSchema(fields,required),args->{
+      try {
+        return new TaskContextService().run(root,name,args);
+      } catch (IOException e) {
+        throw new IllegalArgumentException(e.getMessage(),e);
+      }
+    });
   }
 
   private McpServerFeatures.SyncToolSpecification tool(

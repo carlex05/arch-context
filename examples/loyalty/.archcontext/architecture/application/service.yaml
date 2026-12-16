@@ -1,0 +1,12 @@
+profiles:
+  - id: Microservice
+    baseType: ApplicationComponent
+    attributes: {owner: string, publicApi: boolean}
+elements:
+  - id: app
+    type: ApplicationComponent
+    name: Loyalty Service
+    profile: Microservice
+    attributes: {owner: rewards, publicApi: false}
+relationships:
+  - {id: implements, type: Realization, source: app, target: credit}

@@ -1,0 +1,5 @@
+archcontext.db
+local.yaml
+.migration-backups/
+.migration.lock
+.workspace-*.tmp

@@ -1,0 +1,15 @@
+schemaVersion: "1.1"
+spec:
+  id: SPEC-AM4-003
+  title: "Relationship validation"
+  status: active
+  owner: archcontext
+  problem: "Illegal edges can lead an agent to infer unsupported dependencies."
+  businessGoal: "Reject invalid models before use."
+  affectedRepositories: [arch-context]
+  functionalRequirements:
+    - id: FR-001
+      description: "Check direction, direct versus derived permissions, multiplicity and junction chains."
+  acceptanceCriteria:
+    - id: AC-001
+      description: "Exercise 19,404 ordinary combinations and flag any divergence from independently reviewed expectations."

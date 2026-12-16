@@ -1,0 +1,19 @@
+schemaVersion: "1.1"
+spec:
+  id: SPEC-AM4-006
+  title: "Task context for architecture agents"
+  status: active
+  owner: archcontext
+  problem: "Unbounded graph walks can expose unrelated requirements and obscure missing evidence."
+  businessGoal: "Help agents find relevant work, understand applicable decisions and report missing inputs."
+  affectedRepositories: [arch-context]
+  functionalRequirements:
+    - id: FR-001
+      description: "Select one or more requirements by task, viewpoint and scope, and explain paths to selected facts."
+    - id: FR-002
+      description: "Keep mandatory governance under budget pressure and reject expansions against changed inputs."
+  acceptanceCriteria:
+    - id: AC-001
+      description: "A shared outcome does not pull sibling requirements into an implementation briefing."
+    - id: AC-002
+      description: "A small budget reports overflow while retaining linked accepted decisions."

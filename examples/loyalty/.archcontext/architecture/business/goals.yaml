@@ -1,0 +1,29 @@
+elements:
+  - {id: credit, type: Requirement, name: Credit points automatically}
+  - {id: speed, type: Outcome, name: Faster points credit}
+  - {id: retention, type: Goal, name: Increase retention}
+relationships:
+  - {id: enables, type: Realization, source: credit, target: speed}
+  - {id: contributes, type: Realization, source: speed, target: retention}
+viewpoints:
+  - id: trace
+    name: Trace a requirement to a goal
+    stakeholders: [Product owner, Architect]
+    concerns: [Customer retention]
+    elementTypes: [ApplicationComponent, Requirement, Outcome, Goal]
+    relationshipTypes: [Realization]
+views:
+  - id: loyalty
+    viewpoint: trace
+    elements: [app, credit, speed, retention]
+    relationships: [implements, enables, contributes]
+impacts:
+  - id: retention-kpi
+    requirementId: credit
+    goalId: retention
+    metric: Returning customers in 90 days
+    unit: percent
+    baseline: 60
+    target: 75
+    observations:
+      - {date: "2026-12-01", value: 68, evidence: "demo:illustrative-cohort"}

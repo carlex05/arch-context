@@ -83,6 +83,15 @@ public class WorkspaceValidator {
     List<String> errors = new ArrayList<>();
     List<String> warnings = new ArrayList<>();
     validateSchemaVersions(root, strict, errors, warnings);
+    if (Files.exists(root.resolve(WorkspaceService.DIR).resolve(WorkspaceFormatService.MANIFEST),
+        LinkOption.NOFOLLOW_LINKS)) {
+      try {
+        var manifest = new WorkspaceFormatService().read(root);
+        new ArchitectureContextService().validate(root, manifest);
+      } catch (IOException e) {
+        errors.add("Invalid architecture workspace: " + e.getMessage());
+      }
+    }
     try {
       Map<String, RepositoryDefinition> repositories =
           repositoryService.list(root).stream()
@@ -635,7 +644,7 @@ public class WorkspaceValidator {
     for (Path file : files) {
       try {
         String schemaVersion = schemaVersion(file);
-        if (!Set.of("1.0", "1.1").contains(schemaVersion)) {
+        if (schemaVersion == null || !Set.of("0.1", "1.0", "1.1").contains(schemaVersion)) {
           String message = "Unsupported or missing schemaVersion in " + root.relativize(file);
           if (strict) errors.add(message);
           else warnings.add(message);
