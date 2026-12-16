@@ -644,7 +644,7 @@ public class WorkspaceValidator {
     for (Path file : files) {
       try {
         String schemaVersion = schemaVersion(file);
-        if (!Set.of("1.0", "1.1").contains(schemaVersion)) {
+        if (schemaVersion == null || !Set.of("0.1", "1.0", "1.1").contains(schemaVersion)) {
           String message = "Unsupported or missing schemaVersion in " + root.relativize(file);
           if (strict) errors.add(message);
           else warnings.add(message);

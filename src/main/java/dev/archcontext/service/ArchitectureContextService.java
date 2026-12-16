@@ -22,7 +22,7 @@ public final class ArchitectureContextService {
       "ApplicationComponent", "ApplicationInterface", "DataObject",
       "Node", "Device", "SystemSoftware", "TechnologyInterface", "CommunicationNetwork",
       "Artifact", "Equipment", "Facility", "DistributionNetwork", "Material",
-      "Deliverable", "WorkPackage", "Plateau", "Grouping", "Location");
+      "Deliverable", "WorkPackage", "Plateau", "Grouping", "Location", "AndJunction", "OrJunction");
   private final YamlMapper yaml = new YamlMapper();
 
   public record Provenance(String elementId, String document, String sourceId, String specId) {}
@@ -49,6 +49,21 @@ public final class ArchitectureContextService {
     return select(all, Set.of(elementId));
   }
 
+  public Context forView(Path root, String id) throws IOException {
+    Manifest manifest = new WorkspaceFormatService().read(root);
+    Context all = model(root, manifest);
+    View view = manifest.architecture().views().stream().filter(v -> id.equals(v.id()))
+        .findFirst().orElseThrow(() -> new IllegalArgumentException("Unknown view: " + id));
+    return new Context(all.metamodelVersion(),
+        all.elements().stream().filter(e -> view.elements().contains(e.id())).toList(),
+        all.relationships().stream().filter(r -> view.relationships().contains(r.id())).toList(),
+        all.provenance().stream().filter(p -> view.elements().contains(p.elementId())).toList());
+  }
+
+  public List<ArchitectureRules.Inference> derive(Path root, String id) throws IOException {
+    return ArchitectureRules.derive(forView(root, id));
+  }
+
   private Context select(Context all, Set<String> seeds) {
     Set<String> ids = new LinkedHashSet<>(seeds);
     List<Relationship> edges = all.relationships().stream()
@@ -57,8 +72,23 @@ public final class ArchitectureContextService {
       ids.add(edge.source());
       ids.add(edge.target());
     }
+    // Include endpoints of links to other links, without expanding unrelated neighbors.
+    Set<String> edgeIds = new HashSet<>();
+    edges.forEach(r -> edgeIds.add(r.id()));
+    boolean expanded;
+    do {
+      expanded = false;
+      for (Relationship r : all.relationships()) {
+        if (ids.contains(r.id()) && edgeIds.add(r.id())) {
+          ids.add(r.source());
+          ids.add(r.target());
+          expanded = true;
+        }
+      }
+    } while (expanded);
     return new Context(all.metamodelVersion(),
-        all.elements().stream().filter(e -> ids.contains(e.id())).toList(), edges,
+        all.elements().stream().filter(e -> ids.contains(e.id())).toList(),
+        all.relationships().stream().filter(r -> edgeIds.contains(r.id())).toList(),
         all.provenance().stream().filter(p -> ids.contains(p.elementId())).toList());
   }
 
@@ -75,6 +105,18 @@ public final class ArchitectureContextService {
           projected(elements, sources, "principle", principle.id(), "Principle", principle.title(),
               principle.description(), "solution.yaml", null);
     }
+    // Only explicit ArchiMate type names qualify. A repository does not imply a deployed application.
+    Map<List<String>,String> componentIds = new HashMap<>();
+    for (RepositoryDefinition repo : new RepositoryService().list(root)) {
+      for (Component component : repo.components()) {
+        if (blank(component.type()) || !TYPES.contains(component.type())
+            || component.type().endsWith("Junction")) continue;
+        if (blank(repo.id())) throw new IOException("Missing repository id");
+        projected(elements, sources, "component:" + repo.id(), component.id(), component.type(),
+            component.name(), component.description(), "repositories.yaml", null);
+        componentIds.put(List.of(repo.id(),component.id()),elements.getLast().id());
+      }
+    }
     Path specs = dir.resolve("specs");
     if (Files.isDirectory(specs)) {
       try (var stream = Files.list(specs)) {
@@ -83,6 +125,11 @@ public final class ArchitectureContextService {
           if (spec == null) continue;
           if (blank(spec.id())) throw new IOException("Missing spec id in " + path);
           String source = "specs/" + path.getFileName();
+          for (ComponentRef ref : spec.affectedComponents()) {
+            if (blank(ref.repositoryId()) || blank(ref.componentId())) continue;
+            String id = componentIds.get(List.of(ref.repositoryId(),ref.componentId()));
+            if (id!=null) sources.add(new Provenance(id,source,ref.componentId(),spec.id()));
+          }
           if (!blank(spec.businessGoal()))
             projected(elements, sources, "goal:" + spec.id(), spec.id(), "Goal",
                 spec.title(), spec.businessGoal(), source, spec.id());
@@ -100,15 +147,7 @@ public final class ArchitectureContextService {
         throw new IOException("Invalid or unsupported ArchiMate 4 element: " + element);
       if (!ids.add(element.id())) throw new IOException("Duplicate architecture element: " + element.id());
     }
-    Set<String> relationshipIds = new HashSet<>();
-    for (Relationship relationship : relationships) {
-      if (relationship == null || blank(relationship.id()) || !"Association".equals(relationship.type()))
-        throw new IOException("Unsupported relationship in initial ArchiMate 4 profile: " + relationship);
-      if (!relationshipIds.add(relationship.id()) || ids.contains(relationship.id()))
-        throw new IOException("Duplicate architecture id: " + relationship.id());
-      if (!ids.contains(relationship.source()) || !ids.contains(relationship.target()))
-        throw new IOException("Dangling architecture relationship: " + relationship.id());
-    }
+    ArchitectureRules.validate(elements, relationships, manifest.architecture());
     return new Context(WorkspaceFormatService.METAMODEL_VERSION, List.copyOf(elements),
         List.copyOf(relationships), List.copyOf(sources));
   }

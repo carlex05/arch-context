@@ -1,0 +1,25 @@
+formatVersion: "1.0"
+metamodel: ArchiMate
+metamodelVersion: "4"
+architecture:
+  elements:
+    - {id: credit, type: Requirement, name: Credit points automatically}
+    - {id: speed, type: Outcome, name: Faster points credit}
+    - {id: retention, type: Goal, name: Increase retention}
+    - {id: app, type: ApplicationComponent, name: Loyalty Service}
+  relationships:
+    - {id: realizes-credit, type: Realization, source: app, target: credit}
+    - {id: realizes-speed, type: Realization, source: credit, target: speed}
+    - {id: realizes-retention, type: Realization, source: speed, target: retention}
+  viewpoints:
+    - id: motivation
+      name: Requirement to business goal
+      stakeholders: [Product owner]
+      concerns: [Customer retention]
+      elementTypes: [Goal, Outcome, Requirement]
+      relationshipTypes: [Realization]
+  views:
+    - id: loyalty-impact
+      viewpoint: motivation
+      elements: [credit, speed, retention]
+      relationships: [realizes-speed, realizes-retention]

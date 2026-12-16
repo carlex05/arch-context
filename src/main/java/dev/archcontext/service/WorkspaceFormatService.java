@@ -26,8 +26,25 @@ public final class WorkspaceFormatService {
       .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 
   public record Element(String id, String type, String name, String documentation) {}
-  public record Relationship(String id, String type, String source, String target) {}
-  public record Architecture(List<Element> elements, List<Relationship> relationships) {}
+  public record Relationship(String id, String type, String source, String target,
+      String sourceMultiplicity, String targetMultiplicity) {
+    public Relationship(String id, String type, String source, String target) {
+      this(id, type, source, target, null, null);
+    }
+  }
+  public record View(String id, String viewpoint, List<String> elements, List<String> relationships) {}
+  public record Viewpoint(String id, String name, List<String> stakeholders, List<String> concerns,
+                          List<String> elementTypes, List<String> relationshipTypes) {}
+  public record Architecture(List<Element> elements, List<Relationship> relationships,
+                             List<Viewpoint> viewpoints, List<View> views) {
+    public Architecture {
+      viewpoints = viewpoints == null ? List.of() : viewpoints;
+      views = views == null ? List.of() : views;
+    }
+    public Architecture(List<Element> elements, List<Relationship> relationships) {
+      this(elements, relationships, List.of(), List.of());
+    }
+  }
   public record Manifest(String formatVersion, String metamodel, String metamodelVersion,
                          Architecture architecture) {}
 
@@ -82,6 +99,7 @@ public final class WorkspaceFormatService {
       if (!Files.isDirectory(backups, LinkOption.NOFOLLOW_LINKS))
         throw new IOException("Backup location must be a regular directory: " + backups);
       Path backup = Files.createTempDirectory(backups, "0.1-to-1.0-");
+      Files.writeString(backup.resolve(".gitignore"), "*\n", StandardOpenOption.CREATE_NEW);
       // A completion marker differentiates an interrupted copy from a valid backup.
       Path snapshot = backup.resolve("snapshot");
       Files.createDirectory(snapshot);

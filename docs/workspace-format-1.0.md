@@ -28,21 +28,72 @@ The existing solution, repository, spec, ADR, guideline and review YAML document
 are retained as ArchContext SDD extension records. Their legacy schemaVersion
 values remain unchanged; their data is not reclassified or discarded.
 
-## Initial semantic profile (not full C260 conformance)
+## Semantic profile and verification boundary
 
-The initial profile implements the concrete element vocabulary listed in Figure 6
-of the [Business Architecture / ArchiMate Metamodel Alignment Guide (August 2026)](https://cdn.ymaws.com/www.businessarchitectureguild.org/resource/resmgr/whitepapers/baguild_archimate_metamodel_.pdf),
-including the Common Domain and Implementation and Migration Domain, with explicit
-Association links. Element names use PascalCase in the ArchContext representation.
-This secondary reference is not a substitute for validating against C260 itself.
-IDs are unique across elements and relationships, and link endpoints must exist.
-Unsupported element/relationship types are rejected rather than being silently
-downgraded. The complete normative relationship matrix, derivation,
-multiplicities, junctions, viewpoints, and ArchiMate 4 exchange support remain
-unimplemented. **This release must not be described as fully conformant or certified.**
+There are 42 element types, plus AndJunction and OrJunction. Use PascalCase.
+The [loyalty example](../examples/architecture-views/.archcontext/workspace.yaml)
+connects a requirement to an outcome and a business goal. A view selects explicit
+element and relationship IDs. Its viewpoint states stakeholders, concerns and
+permitted concept types. IDs are unique across elements and relationships.
+A relationship needs both endpoints in the view. These are semantic views,
+without a graphical layout or a predefined catalogue of viewpoints.
+
+The validator distinguishes direct, derived-only and forbidden combinations for
+Composition, Aggregation, Assignment, Realization, Serving, Access, Influence,
+Association, Triggering, Flow and Specialization. Only direct relationships can
+be authored. A link can itself be referenced by ID where the table allows it.
+The optional sourceMultiplicity and targetMultiplicity accept quoted positive
+integers, "*", "0..1", "1..*" or increasing ranges. Junctions need homogeneous
+incoming and outgoing links. Their terminal pairs must be legal directly.
+Do not place multiplicities on junction ends.
+
+Derivation is one step over pairs of explicit links between ordinary elements in
+a named view. DR1–DR8 and PDR1–PDR12 emit the rule and both premise IDs.
+Potential results require review. Results never modify the graph. The engine
+does not iterate to transitive closure or infer across junctions and links to
+links. This is a profile, not a claim of full C260 conformance or certification.
+
+### Sources and reproducibility
+
+The provisional permission data and Java inference logic adapt Kalin Maldzhanski's
+Linked.Archi [relationship tables](https://meta.linked.archi/archimate4/relationship-tables/ontology.ttl)
+and [derivation rules](https://meta.linked.archi/archimate4/derivation/ontology.ttl)
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The table was
+converted from Turtle into a whitespace-delimited lookup with wildcard targets.
+Run `python3 scripts/archimate-matrix.py ontology.ttl` on the pinned relationship
+tables download and compare stdout with `src/main/resources/archimate/permissions.txt`.
+The parser checks its source digest. It does not retrieve the data at runtime.
+The Java rules use the model's declared types instead of RDF subclass reasoning.
+These independent resources are not endorsed by The Open Group. ArchiMate is a
+registered trademark of The Open Group. The Open Group retains its rights to C260.
+Comparison with the normative Appendix B remains outstanding.
+
+### Exchange
+
+Run with the packaged CLI. Each output must be a new file.
+
+```sh
+archcontext model-export --root examples/architecture-views --output graph.yaml
+archcontext model-export --root examples/sample-workspace --ameff --output model.xml
+archcontext model-import --input model.xml --output candidate.yaml
+```
+
+The native YAML snapshot materializes projected elements and retains the graph,
+multiplicities, viewpoints and views. Use it as a standalone graph. Do not copy
+it over a live manifest with the same SDD sources, which would duplicate IDs.
+It is not a backup of the SDD documents or provenance. For XML, the adapter
+supports only a common AMEFF 3.1 model subset. It exchanges graph IDs, types,
+single plain names and documentation, and unadorned edges. The outer model name
+and identifier are transport metadata. Import produces a candidate manifest
+for review, never a merge. Unsupported fields, views, 4-only types and
+multiplicities fail instead of being silently dropped. The reader performs
+profile checks, not full XSD validation. This is not a 4.x XML binding and
+compatibility with specific desktop importers remains unverified.
 
 Existing principles, spec business goals and active functional/non-functional
 requirements are projected dynamically as Principle, Goal and Requirement.
+Repository components with explicit matching ArchiMate element types also project
+into the graph. Specs reference those components through affectedComponents.
 Their IDs are deterministic from the original identifiers; source provenance
 is returned separately. Source documents remain authoritative for these
 projected elements, so edits do not create stale duplicate graph nodes.
@@ -79,10 +130,11 @@ All migration diagnostics go to stderr, preserving JSON-RPC on stdout.
 
 ## MCP
 
+- `get_architecture_view` and `derive_architecture_relationships`: pass a viewId.
 - `get_workspace_format`: version metadata.
 - `get_architecture_context_for_spec`: projected nodes for a spec and one-hop
-  explicit associations, with provenance.
-- `get_architecture_element_context`: one node and one-hop associations.
+  explicit relationships, with provenance.
+- `get_architecture_element_context`: one node and one-hop relationships.
 - `validate_workspace`: includes version and architecture model validation when a manifest exists.
 
 The architecture manifest is not exposed as raw YAML to agents.

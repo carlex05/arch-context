@@ -21,6 +21,8 @@ import picocli.CommandLine.*;
       ArchContextCli.Repo.class,
       ArchContextCli.ImportCmd.class,
       ArchContextCli.ExportCmd.class,
+      ArchContextCli.ModelExport.class,
+      ArchContextCli.ModelImport.class,
       ArchContextCli.Doctor.class,
       ArchContextCli.Mcp.class
     })
@@ -160,6 +162,28 @@ public class ArchContextCli implements Callable<Integer> {
 
     public Integer call() {
       new ExportService().exportWorkspace(resolveRoot(workspaceRoot));
+      return 0;
+    }
+  }
+
+  @Command(name = "model-export", description = "Export the architecture graph to a new file")
+  static class ModelExport implements Callable<Integer> {
+    @Option(names = "--root") Path root;
+    @Option(names = "--output", required = true) Path output;
+    @Option(names = "--ameff", description = "Use the shared AMEFF 3.x subset instead of YAML")
+    boolean xml;
+    public Integer call() throws Exception {
+      new ArchitectureExchange().exportModel(resolveRoot(root), output, xml);
+      return 0;
+    }
+  }
+
+  @Command(name = "model-import", description = "Convert shared AMEFF 3.x XML to a new YAML manifest for review")
+  static class ModelImport implements Callable<Integer> {
+    @Option(names = "--input", required = true) Path input;
+    @Option(names = "--output", required = true) Path output;
+    public Integer call() throws Exception {
+      new ArchitectureExchange().importModel(input, output);
       return 0;
     }
   }

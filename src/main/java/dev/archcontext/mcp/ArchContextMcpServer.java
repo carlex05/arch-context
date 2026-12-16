@@ -134,8 +134,30 @@ public class ArchContextMcpServer {
               }
             }),
         tool(
+            "derive_architecture_relationships",
+            "Return two-step derivations and potential candidates with supporting relationship IDs for one view.",
+            strictObjectSchema(Map.of("viewId", stringProperty("Architecture view id")), "viewId"),
+            args -> {
+              try {
+                return new ArchitectureContextService().derive(root, requiredString(args, "viewId"));
+              } catch (IOException e) {
+                throw new IllegalStateException(e);
+              }
+            }),
+        tool(
+            "get_architecture_view",
+            "Return the elements, relationships and provenance of a named architecture view.",
+            strictObjectSchema(Map.of("viewId", stringProperty("Architecture view id")), "viewId"),
+            args -> {
+              try {
+                return new ArchitectureContextService().forView(root, requiredString(args, "viewId"));
+              } catch (IOException e) {
+                throw new IllegalStateException(e);
+              }
+            }),
+        tool(
             "get_architecture_context_for_spec",
-            "Return the ArchiMate 4 profile elements, explicit associations and provenance for one spec.",
+            "Return the ArchiMate 4 profile elements, explicit relationships and provenance for one spec.",
             strictObjectSchema(Map.of("specId", stringProperty("Spec id")), "specId"),
             args -> {
               try {

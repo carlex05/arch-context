@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Validate typed relationships, junctions, multiplicities and named views. Add scoped two-premise derivations, explicit component projections, native graph snapshots and a restricted AMEFF 3.1 XML adapter.
+
 - Introduce workspace format 1.0 with ArchiMate 4 as the normative target and an initial validated semantic profile.
 - Automatically migrate unmanifested workspaces (0.1) on MCP startup, with a retained pre-migration backup and atomic manifest publication.
 - Add scoped MCP architecture context and format metadata tools. Full C260 conformance remains pending.
