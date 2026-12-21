@@ -92,7 +92,13 @@ public final class Models {
       String path,
       String description,
       List<String> responsibilities,
-      List<String> dependsOn) {
+      List<String> dependsOn,
+      String archimateType) {
+    public Component(String id,String name,String type,String path,String description,
+                     List<String> responsibilities,List<String> dependsOn) {
+      this(id,name,type,path,description,responsibilities,dependsOn,null);
+    }
+
     public Component {
       responsibilities = responsibilities == null ? List.of() : responsibilities;
       dependsOn = dependsOn == null ? List.of() : dependsOn;

@@ -174,6 +174,16 @@ public class YamlWorkspaceWriter {
     }
   }
 
+  public WriteResult mapRepositoryComponent(String repo,String id,String type,boolean dryRun) {
+    try {
+      var component=new RepositoryService().list(root).stream().filter(r->repo.equals(r.id()))
+          .flatMap(r->r.components().stream()).filter(c->id.equals(c.id())).findFirst()
+          .orElseThrow(()->new IllegalArgumentException("Unknown component: "+repo+"/"+id));
+      return upsertRepositoryComponent(repo,new Component(id,component.name(),component.type(),
+          component.path(),component.description(),component.responsibilities(),component.dependsOn(),type),dryRun);
+    } catch (IOException e) { throw new IllegalArgumentException(e.getMessage(),e); }
+  }
+
   public WriteResult upsertRepositoryComponent(
       String repositoryId, Component component, boolean dryRun) {
     return updateRepository(
@@ -182,8 +192,12 @@ public class YamlWorkspaceWriter {
         "Repository component was not written.",
         repository -> {
           List<Component> components = new ArrayList<>(nvl(repository.components()));
+          Component previous=components.stream().filter(c->c.id().equals(component.id())).findFirst().orElse(null);
           components.removeIf(c -> c.id().equals(component.id()));
-          components.add(component);
+          components.add(previous!=null && previous.archimateType()!=null && component.archimateType()==null
+              ? new Component(component.id(),component.name(),component.type(),component.path(),
+                  component.description(),component.responsibilities(),component.dependsOn(),previous.archimateType())
+              : component);
           return new RepositoryDefinition(
               repository.id(),
               repository.name(),
@@ -596,6 +610,20 @@ public class YamlWorkspaceWriter {
         "Repository change was not written.",
         spec -> updateRepositoryChange(spec, repositoryChange),
         "Upserted repository change for " + repositoryChange.repositoryId() + ".");
+  }
+
+  public WriteResult addSpecAffectedRepository(String specId,String repositoryId,boolean dryRun) {
+    return updateSpec(specId,dryRun,"Affected repository was not written.",spec -> {
+      if (spec.affectedRepositories().contains(repositoryId)) return spec;
+      var ids=new ArrayList<>(spec.affectedRepositories());
+      ids.add(repositoryId);
+      return new Spec(spec.id(),spec.title(),spec.status(),spec.owner(),spec.problem(),spec.businessGoal(),
+          ids,spec.affectedBoundedContexts(),spec.functionalRequirements(),spec.nonFunctionalRequirements(),
+          spec.acceptanceCriteria(),spec.constraints(),spec.structuredConstraints(),spec.affectedComponents(),
+          spec.outOfScope(),spec.openQuestions(),spec.repositoryChanges(),spec.metadata(),spec.changeLog(),
+          spec.supersededBy(),spec.supersedes(),spec.statusNote(),spec.relatedSpecs(),spec.relatedAdrLinks(),
+          spec.relatedAdrs(),spec.sourcePath());
+    },"Added affected repository "+repositoryId+".");
   }
 
   public WriteResult upsertSpecAffectedComponent(
@@ -1087,6 +1115,11 @@ public class YamlWorkspaceWriter {
       repositories.removeIf(r -> r.id().equals(repositoryId));
       repositories.add(updated);
       boolean changed = !updated.equals(original.get());
+      if (changed && !original.get().components().equals(updated.components())
+          && Files.exists(archContextDir.resolve(WorkspaceFormatService.MANIFEST))) {
+        var manifest=new WorkspaceFormatService().read(root);
+        new ArchitectureContextService().model(root,manifest,repositories);
+      }
       doc.schemaVersion = "1.1";
       doc.repositories = repositories;
       if (changed && !dryRun) {

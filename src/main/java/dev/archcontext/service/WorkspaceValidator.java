@@ -15,6 +15,9 @@ public class WorkspaceValidator {
   public WriteValidation validateRepository(RepositoryDefinition repository) {
     List<String> errors = new ArrayList<>();
     List<String> warnings = new ArrayList<>();
+    for (Component component : repository.components())
+      if (!blank(component.archimateType()) && ArchitectureContextService.projectionType(component)==null)
+        errors.add("Invalid archimateType: "+component.archimateType());
     if (blank(repository.id())) {
       errors.add("Repository id is required.");
     } else if (!KEBAB_CASE.matcher(repository.id()).matches()) {
@@ -83,11 +86,16 @@ public class WorkspaceValidator {
     List<String> errors = new ArrayList<>();
     List<String> warnings = new ArrayList<>();
     validateSchemaVersions(root, strict, errors, warnings);
+    Set<String> linked=new HashSet<>();
     if (Files.exists(root.resolve(WorkspaceService.DIR).resolve(WorkspaceFormatService.MANIFEST),
         LinkOption.NOFOLLOW_LINKS)) {
       try {
         var manifest = new WorkspaceFormatService().read(root);
         new ArchitectureContextService().validate(root, manifest);
+        for (var edge : manifest.architecture().relationships()) {
+          linked.add(edge.source());
+          linked.add(edge.target());
+        }
       } catch (IOException e) {
         errors.add("Invalid architecture workspace: " + e.getMessage());
       }
@@ -104,7 +112,8 @@ public class WorkspaceValidator {
         WriteValidation specValidation = validateSpec(spec, repositories);
         errors.addAll(specValidation.errors());
         warnings.addAll(specValidation.warnings());
-        WriteValidation coverage = validateSpecRepositoryCoverage(root, spec, strict);
+        WriteValidation coverage = coverage(spec, strict);
+        projectionWarnings(spec,repositories,linked,strict,errors,warnings);
         errors.addAll(coverage.errors());
         warnings.addAll(coverage.warnings());
         for (String adrId : nvl(spec.relatedAdrs())) {
@@ -259,7 +268,49 @@ public class WorkspaceValidator {
     return new WriteValidation(distinct(errors), distinct(warnings));
   }
 
+  private void projectionWarnings(Spec spec, Map<String,RepositoryDefinition> repositories,Set<String> linked,
+      boolean strict,List<String> errors,List<String> warnings) {
+    boolean hasComponent=false,hasEdge=false;
+    for (var ref : spec.affectedComponents()) {
+      if (!spec.affectedRepositories().contains(ref.repositoryId()))
+        add(strict,errors,warnings,spec.id()+": affected component repository outside affectedRepositories: "+ref.repositoryId());
+      var repo=repositories.get(ref.repositoryId());
+      if (repo==null || blank(ref.componentId())) continue;
+      for (var c : repo.components()) {
+        if (!Objects.equals(c.id(),ref.componentId())) continue;
+        hasComponent=true;
+        if (ArchitectureContextService.projectionType(c)==null)
+          add(strict,errors,warnings,spec.id()+": unprojected component "+repo.id()+"/"+c.id()+" (set archimateType)");
+        else if (linked.contains(ArchitectureContextService.projectedId("component:"+repo.id(),c.id()))) hasEdge=true;
+      }
+    }
+    if (hasComponent && !hasEdge && (!spec.functionalRequirements().isEmpty() || !spec.nonFunctionalRequirements().isEmpty()))
+      add(strict,errors,warnings,spec.id()+": no explicit architecture relationships on affected components");
+  }
+
+  private void projectionWarnings(Path root,Spec spec,boolean strict,List<String> errors,List<String> warnings)
+      throws IOException {
+    if (spec.affectedComponents().isEmpty()) return;
+    var repos=repositoryService.list(root).stream().collect(Collectors.toMap(RepositoryDefinition::id,r->r,(a,b)->a));
+    Set<String> linked=new HashSet<>();
+    if (Files.exists(root.resolve(".archcontext/workspace.yaml")))
+      for (var edge : new WorkspaceFormatService().read(root).architecture().relationships()) {
+        linked.add(edge.source());
+        linked.add(edge.target());
+      }
+    projectionWarnings(spec,repos,linked,strict,errors,warnings);
+  }
+
   public WriteValidation validateSpecRepositoryCoverage(Path root, Spec spec, boolean strict) {
+    var base=coverage(spec,strict);
+    var errors=new ArrayList<>(base.errors());
+    var warnings=new ArrayList<>(base.warnings());
+    try { projectionWarnings(root,spec,strict,errors,warnings); }
+    catch (IOException e) { errors.add("Cannot check projections: "+e.getMessage()); }
+    return new WriteValidation(errors,warnings);
+  }
+
+  private WriteValidation coverage(Spec spec,boolean strict) {
     List<String> errors = new ArrayList<>();
     List<String> warnings = new ArrayList<>();
     List<String> affectedRepositories = nvl(spec.affectedRepositories());
@@ -341,6 +392,7 @@ public class WorkspaceValidator {
       Spec spec = specs.get(specId);
       if (spec == null) return new WriteValidation(List.of("Unknown specId: " + specId), List.of());
 
+      projectionWarnings(root,spec,strict,errors,warnings);
       validateSpecSuperseding(spec, specs, strict, errors, warnings);
       validateSpecRelations(spec, specs, adrs, strict, errors, warnings);
       validateRepositoryChangeConsistency(spec, strict, errors, warnings);

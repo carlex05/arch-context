@@ -117,6 +117,10 @@ public final class ArchitectureContextService {
   }
 
   Context model(Path root, Manifest manifest) throws IOException {
+    return model(root,manifest,new RepositoryService().list(root));
+  }
+
+  Context model(Path root, Manifest manifest, List<RepositoryDefinition> repositories) throws IOException {
     List<Element> elements = new ArrayList<>(manifest.architecture().elements());
     List<Relationship> relationships = new ArrayList<>(manifest.architecture().relationships());
     List<Provenance> sources = new ArrayList<>();
@@ -131,12 +135,15 @@ public final class ArchitectureContextService {
     }
     // Only explicit ArchiMate type names qualify. A repository does not imply a deployed application.
     Map<List<String>,String> componentIds = new HashMap<>();
-    for (RepositoryDefinition repo : new RepositoryService().list(root)) {
+    for (RepositoryDefinition repo : repositories) {
       for (Component component : repo.components()) {
-        if (blank(component.type()) || !TYPES.contains(component.type())
-            || component.type().endsWith("Junction")) continue;
+        String type = projectionType(component);
+        if (type == null) {
+          if (!blank(component.archimateType())) throw new IOException("Invalid archimateType on "+component.id());
+          continue;
+        }
         if (blank(repo.id())) throw new IOException("Missing repository id");
-        projected(elements, sources, "component:" + repo.id(), component.id(), component.type(),
+        projected(elements, sources, "component:" + repo.id(), component.id(), type,
             component.name(), component.description(), "repositories.yaml", null);
         componentIds.put(List.of(repo.id(),component.id()),elements.getLast().id());
       }
@@ -192,6 +199,11 @@ public final class ArchitectureContextService {
     String id = projectedId(namespace,sourceId);
     elements.add(new Element(id, type, name, documentation));
     sources.add(new Provenance(id, document, sourceId, specId));
+  }
+
+  static String projectionType(Component component) {
+    String type=blank(component.archimateType())?component.type():component.archimateType();
+    return !blank(type) && TYPES.contains(type) && !type.endsWith("Junction") ? type : null;
   }
 
   static String projectedId(String namespace,String sourceId) {

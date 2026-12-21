@@ -119,3 +119,44 @@ requested expansions and measurement results may exceed the soft budget.
 Check `budgetExceeded` and `estimatedTokens`. Omitted nodes include up to ten
 suggested IDs when space permits. Increase the budget or narrow the request
 if necessary. Expansion returns a focused slice, not a second full briefing.
+
+## Editing architecture from MCP
+
+These tools default to preview. Inspect the result, then repeat with
+`dryRun: false` to commit. Use a single writer during edits.
+
+1. Call `add_spec_affected_repository` with `specId` and `repositoryId` before assigning
+   a repository change. A component reference alone does not expand the assignment.
+2. Call `map_repository_component` with `repositoryId`, `componentId` and
+   `archimateType` for an existing catalog entry. For a new component pass
+   `archimateType` to `upsert_repository_component`. This preserves local types
+   such as `presentation`. Use ApplicationComponent only when the component
+   represents an application structure in your architecture.
+3. Read `get_architecture_context_for_spec` for exact projected IDs. Neither
+   `dependsOn` nor membership in a spec determines an ArchiMate relationship.
+4. Call `upsert_architecture_model` with complete definitions. Replace the two
+   placeholder endpoints with actual IDs. Realization runs from the implementing
+   component to the requirement.
+
+```json
+{
+  "relationships": [
+    {"id":"implements-panel","type":"Realization","source":"COMPONENT_ID","target":"REQUIREMENT_ID"}
+  ],
+  "dryRun": true
+}
+```
+
+The same request can carry arrays of elements, viewpoints and views. Each
+supplied entry replaces its inline definition by ID. Omitted entries remain.
+The tool validates the resolved candidate, including modular sources, before
+atomically replacing workspace.yaml. It may reformat YAML and remove comments.
+Definitions owned by fragments must be edited in their source. Duplicate IDs
+are rejected. Projected elements remain owned by the original SDD documents.
+
+Run validate_workspace, validate_spec_consistency or validate_spec_repository_coverage
+to check for missing repository scope, unmapped components and absence of explicit
+links on affected components. An existing edge alone does not prove complete coverage.
+
+Run `python3 scripts/check-mcp-session.py` after packaging to exercise persistent
+stdio sessions and disposable workspace edits with both supported test versions.

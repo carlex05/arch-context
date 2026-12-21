@@ -142,7 +142,7 @@ guarantee equivalent semantics or acceptance by specific desktop tools.
 
 Existing principles, spec business goals and active functional/non-functional
 requirements are projected dynamically as Principle, Goal and Requirement.
-Repository components with explicit matching ArchiMate element types also project
+Repository components with an explicit archimateType or a matching native type also project
 into the graph. Specs reference those components through affectedComponents.
 Their IDs are deterministic from the original identifiers; source provenance
 is returned separately. Source documents remain authoritative for these

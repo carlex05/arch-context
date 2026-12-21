@@ -187,6 +187,31 @@ public class ArchContextMcpServer {
               }
             }),
         tool(
+            "upsert_architecture_model",
+            "Upsert complete inline definitions by ID as one validated batch. Defaults to preview. Use projected IDs from get_architecture_context_for_spec.",
+            strictObjectSchema(Map.of(
+                "elements",arrayProperty("id, type, name, optional documentation"),
+                "relationships",arrayProperty("id, type, source, target"),
+                "viewpoints",arrayProperty("id, name, stakeholders, concerns, elementTypes, relationshipTypes"),
+                "views",arrayProperty("id, viewpoint, elements and relationships as ID lists"),
+                "dryRun",booleanProperty("Preview changes")),List.of()),
+            args -> {
+              try {
+                return new dev.archcontext.service.ArchitectureWriter().upsert(root,args);
+              } catch (IOException e) {
+                throw new IllegalArgumentException(e.getMessage(),e);
+              }
+            }),
+        tool(
+            "map_repository_component",
+            "Project an existing component as an ArchiMate type, preserving its local type and metadata. Defaults to preview.",
+            strictObjectSchema(Map.of("repositoryId",stringProperty("Repository id"),
+                "componentId",stringProperty("Component id"),"archimateType",stringProperty("ArchiMate element type"),
+                "dryRun",booleanProperty("Preview changes")),"repositoryId","componentId","archimateType"),
+            args -> writer.mapRepositoryComponent(requiredString(args,"repositoryId"),
+                requiredString(args,"componentId"),requiredString(args,"archimateType"),
+                !Boolean.FALSE.equals(args.get("dryRun")))),
+        tool(
             "get_architecture_view",
             "Return the elements, relationships and provenance of a named architecture view.",
             strictObjectSchema(Map.of("viewId", stringProperty("Architecture view id")), "viewId"),
@@ -511,7 +536,7 @@ public class ArchContextMcpServer {
             args -> writer.upsertRepository(repository(args), bool(args.get("dryRun")))),
         tool(
             "upsert_repository_component",
-            "Add or update one internal component for a repository.",
+            "Register a component. Supply archimateType to project a local type such as presentation.",
             strictObjectSchema(
                 Map.of(
                     "repositoryId",
@@ -522,6 +547,7 @@ public class ArchContextMcpServer {
                     stringProperty("Component name"),
                     "type",
                     stringProperty("Component type"),
+                    "archimateType", stringProperty("Optional explicit ArchiMate 4 type, e.g. ApplicationComponent"),
                     "path",
                     stringProperty("Component path"),
                     "description",
@@ -838,6 +864,14 @@ public class ArchContextMcpServer {
                     requiredString(args, "specId"),
                     repositoryChange(args),
                     bool(args.get("dryRun")))),
+        tool(
+            "add_spec_affected_repository",
+            "Add a catalog repository to an existing spec before assigning changes. Defaults to preview.",
+            strictObjectSchema(Map.of("specId",stringProperty("Spec id"),
+                "repositoryId",stringProperty("Catalog repository id"),"dryRun",booleanProperty("Preview")),
+                "specId","repositoryId"),
+            args -> writer.addSpecAffectedRepository(requiredString(args,"specId"),
+                requiredString(args,"repositoryId"),!Boolean.FALSE.equals(args.get("dryRun")))),
         tool(
             "upsert_spec_affected_component",
             "Add or update one affected component or file breadcrumb in an existing spec YAML.",
@@ -1743,7 +1777,7 @@ public class ArchContextMcpServer {
         optionalString(args, "path"),
         optionalString(args, "description"),
         stringList(args.get("responsibilities")),
-        stringList(args.get("dependsOn")));
+        stringList(args.get("dependsOn")),optionalString(args,"archimateType"));
   }
 
   private static Responsibility responsibility(Map<String, Object> args) {

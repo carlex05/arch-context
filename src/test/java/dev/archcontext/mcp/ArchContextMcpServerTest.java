@@ -141,6 +141,8 @@ class ArchContextMcpServerTest {
             "upsert_spec_constraint",
             "deprecate_spec_constraint",
             "upsert_spec_repository_change",
+            "map_repository_component","upsert_architecture_model",
+            "add_spec_affected_repository",
             "upsert_spec_affected_component",
             "update_spec_status",
             "upsert_spec_metadata",
