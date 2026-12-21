@@ -25,6 +25,8 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
 public class ArchContextMcpServer {
@@ -35,7 +37,12 @@ public class ArchContextMcpServer {
   private final McpContextService svc;
   private final YamlWorkspaceWriter writer;
   private final McpJsonMapper jsonMapper;
-  private final Object requestLock = new Object();
+  private final ReentrantLock requestLock = new ReentrantLock(true);
+  private final CountDownLatch startup = new CountDownLatch(1);
+  private volatile String state = "starting";
+  private volatile String failure;
+  private volatile long startupMillis;
+  private volatile String activeTool;
 
   public ArchContextMcpServer(Path root) {
     this(root, new JacksonMcpJsonMapperSupplier().get());
@@ -46,21 +53,44 @@ public class ArchContextMcpServer {
     this.svc = new McpContextService(root);
     this.writer = new YamlWorkspaceWriter(root);
     this.jsonMapper = jsonMapper;
-    warmUpAsync();
   }
 
-  private void warmUpAsync() {
-    Thread thread =
-        new Thread(
-            () ->
-                serializeRequest(
-                    () -> {
-                      svc.warmUp();
-                      return null;
-                    }),
-            "archcontext-mcp-warmup");
-    thread.setDaemon(true);
-    thread.start();
+  private boolean started;
+
+  synchronized void startWorkspace() {
+    if (started) return;
+    started = true;
+    Thread.ofPlatform().daemon().name("archcontext-startup").start(() -> {
+      long start = System.nanoTime();
+      try {
+        new WorkspaceFormatService().migrateOnStartup(root);
+        state = "ready";
+      } catch (Exception e) {
+        failure = e.getClass().getSimpleName();
+        state = "failed";
+        System.err.println("ArchContext startup failed: " + e);
+      } finally {
+        startupMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+        System.err.println("ArchContext workspace " + state + " in " + startupMillis + " ms");
+        startup.countDown();
+      }
+    });
+  }
+
+  Map<String,Object> serverInfo() {
+    var info = new java.util.LinkedHashMap<String,Object>();
+    var build = BuildInfo.current();
+    info.put("groupId", build.groupId());
+    info.put("artifactId", build.artifactId());
+    info.put("version", build.version());
+    info.put("gitCommit", build.gitCommit());
+    info.put("buildTimestamp", build.buildTimestamp());
+    info.put("workspaceStatus", state);
+    info.put("startupMillis", startupMillis);
+    String running = activeTool;
+    if (running != null) info.put("activeTool", running);
+    if (failure != null) info.put("startupError", failure);
+    return info;
   }
 
   public void run() {
@@ -80,6 +110,7 @@ public class ArchContextMcpServer {
   }
 
   McpSyncServer createServer(InputStream in, OutputStream out) {
+    startWorkspace();
     StdioServerTransportProvider transportProvider =
         new StdioServerTransportProvider(jsonMapper, in, out);
     return McpServer.sync(transportProvider)
@@ -124,9 +155,9 @@ public class ArchContextMcpServer {
         taskTool("analyze_impact","Follow consumers and show measurements without assuming causation. Task is impact."),
         tool(
             "get_server_info",
-            "Return ArchContext MCP server build metadata, including jar version and commit.",
+            "Return build metadata, workspace startup status and active tool even during migration.",
             strictObjectSchema(Map.of(), List.of()),
-            args -> BuildInfo.current()),
+            args -> serverInfo()),
         tool(
             "get_workspace_format",
             "Return the workspace format and target architectural metamodel versions.",
@@ -1354,7 +1385,7 @@ public class ArchContextMcpServer {
 
   private McpSchema.ReadResourceResult readResource(
       Object exchange, McpSchema.ReadResourceRequest request) {
-    String content = serializeRequest(() -> svc.readResource(request.uri()));
+    String content = workspaceRequest("resources/read", () -> svc.readResource(request.uri()));
     return new McpSchema.ReadResourceResult(
         List.of(
             new McpSchema.TextResourceContents(
@@ -1401,13 +1432,15 @@ public class ArchContextMcpServer {
             .build();
     return McpServerFeatures.SyncToolSpecification.builder()
         .tool(tool)
-        .callHandler((exchange, request) -> callTool(handler, request.arguments()))
+        .callHandler((exchange, request) -> callTool(name, handler, request.arguments()))
         .build();
   }
 
-  private McpSchema.CallToolResult callTool(ToolHandler handler, Map<String, Object> arguments) {
+  private McpSchema.CallToolResult callTool(String name, ToolHandler handler, Map<String, Object> arguments) {
+    long start = System.nanoTime();
     try {
-      Object data = serializeRequest(() -> handler.call(arguments == null ? Map.of() : arguments));
+      Supplier<Object> work = () -> handler.call(arguments == null ? Map.of() : arguments);
+      Object data = name.equals("get_server_info") ? work.get() : workspaceRequest(name, work);
       String content = Json.write(data);
       boolean isToolError =
           (data instanceof WriteResult result && !result.validation().errors().isEmpty())
@@ -1425,12 +1458,44 @@ public class ArchContextMcpServer {
           .content(List.of(new McpSchema.TextContent(e.getMessage())))
           .isError(true)
           .build();
+    } finally {
+      long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+      if (elapsed >= 1000) System.err.println("ArchContext " + name + " took " + elapsed + " ms");
+    }
+  }
+
+  <T> T workspaceRequest(String name, Supplier<T> work) {
+    try {
+      if (!startup.await(1, TimeUnit.SECONDS))
+        throw new IllegalArgumentException("WORKSPACE_STARTING: check get_server_info and retry when ready. Request not executed.");
+      if (!"ready".equals(state))
+        throw new IllegalArgumentException("WORKSPACE_FAILED: " + failure + ". Check server stderr and restart after correction.");
+      return serializeRequest(() -> {
+        activeTool = name;
+        try {
+          return work.get();
+        } finally {
+          activeTool = null;
+        }
+      });
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalArgumentException("Interrupted before request execution", e);
     }
   }
 
   <T> T serializeRequest(Supplier<T> work) {
-    synchronized (requestLock) {
+    try {
+      if (!requestLock.tryLock(2, TimeUnit.SECONDS))
+        throw new IllegalArgumentException("WORKSPACE_BUSY: request not executed. Check get_server_info and retry later.");
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalArgumentException("Interrupted before request execution", e);
+    }
+    try {
       return work.get();
+    } finally {
+      requestLock.unlock();
     }
   }
 

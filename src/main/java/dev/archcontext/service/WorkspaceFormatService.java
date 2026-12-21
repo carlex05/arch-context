@@ -134,7 +134,7 @@ public final class WorkspaceFormatService {
     try (FileChannel channel = FileChannel.open(lock, StandardOpenOption.CREATE,
              StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
          FileLock ignored = channel.lock()) {
-      if (FORMAT.equals(detect(root))) {
+      if (Files.exists(dir.resolve(MANIFEST), LinkOption.NOFOLLOW_LINKS)) {
         new ArchitectureContextService().validate(root, read(root));
         return;
       }

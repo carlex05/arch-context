@@ -1122,10 +1122,17 @@ MCP client cannot connect
 - Ensure `mcp` mode prints no banners or logs to stdout.
 - Diagnostics and logs must go to stderr or a file.
 - Run `scripts/smoke-test-mcp.sh` to verify packaging and a minimal stdio handshake.
-- If `serverInfo` or `get_server_info` intermittently times out, suspect client
-  startup timeout rather than payload size. The server warms context in the
-  background, but JVM startup and MCP SDK initialization still have a non-zero
-  cold-start cost.
+- Call `get_server_info` to check `workspaceStatus`, `startupMillis` and
+  `activeTool`. Startup timing is available once validation finishes. The MCP
+  handshake can finish while the workspace is still migrating.
+- On `WORKSPACE_STARTING` wait for `ready`. On `WORKSPACE_BUSY` wait for the
+  active request. Both errors mean the requested operation never started.
+  On `WORKSPACE_FAILED` check stderr, correct the issue and restart the server.
+  Never retry a write blindly after a client timeout. The operation could
+  still be running. Do not bypass the server by opening workspace files.
+- Slow tools (at least one second) log their name and elapsed time to stderr.
+  The migration and validation gate protects workspace tools and resources.
+  Missing SQLite indexes still prevent startup before the handshake.
 
 ## Security and runtime model
 

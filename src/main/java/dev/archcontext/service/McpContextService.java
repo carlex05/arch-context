@@ -519,9 +519,10 @@ public class McpContextService {
     long modified = 0;
     Path dir = root.resolve(".archcontext");
     if (!Files.isDirectory(dir)) return new WorkspaceFingerprint(0, 0, 0);
-    try (var paths = Files.walk(dir)) {
+    try (var paths = Files.walk(dir, 2)) {
       for (Path path :
           paths
+              .filter(p -> !p.startsWith(dir.resolve(WorkspaceFormatService.BACKUPS)))
               .filter(Files::isRegularFile)
               .filter(p -> p.getFileName().toString().endsWith(".yaml"))
               .sorted()

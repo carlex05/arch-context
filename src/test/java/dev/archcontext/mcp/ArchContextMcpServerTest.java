@@ -12,6 +12,49 @@ import org.junit.jupiter.api.Test;
 
 class ArchContextMcpServerTest {
   @Test
+  void diagnosticBypassesWorkspaceQueueAndBusyCallDoesNotRun() throws Exception {
+    Path root = Files.createTempDirectory("ready-workspace");
+    Files.createDirectory(root.resolve(".archcontext"));
+    new dev.archcontext.service.WorkspaceFormatService().initializeNew(root);
+    var server = new ArchContextMcpServer(root);
+    server.startWorkspace();
+    var entered = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    try (var pool = Executors.newFixedThreadPool(2)) {
+      var slow = pool.submit(() -> server.workspaceRequest("slow", () -> {
+        entered.countDown();
+        try { release.await(8, TimeUnit.SECONDS); }
+        catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        return true;
+      }));
+      try {
+        assertTrue(entered.await(4, TimeUnit.SECONDS));
+        var info = pool.submit(server::serverInfo).get(1, TimeUnit.SECONDS);
+        assertEquals("ready",info.get("workspaceStatus"));
+        assertEquals("slow",info.get("activeTool"));
+        var error = assertThrows(IllegalArgumentException.class,
+            () -> server.workspaceRequest("write", () -> fail("Queued write executed")));
+        assertTrue(error.getMessage().contains("WORKSPACE_BUSY"));
+      } finally { release.countDown(); }
+      assertTrue(slow.get(1,TimeUnit.SECONDS));
+    }
+  }
+
+  @Test
+  void failedStartupBlocksWorkspaceOperationsAndLeavesDiagnosticsAvailable() throws Exception {
+    Path root = Files.createTempDirectory("broken-workspace");
+    Path dir = Files.createDirectory(root.resolve(".archcontext"));
+    Files.writeString(dir.resolve("workspace.yaml"),"formatVersion: '99.0'\n");
+    var server = new ArchContextMcpServer(root);
+    server.startWorkspace();
+    var error = assertThrows(IllegalArgumentException.class,
+        () -> server.workspaceRequest("read", () -> fail("Read invalid workspace")));
+    assertTrue(error.getMessage().contains("WORKSPACE_FAILED"));
+    assertEquals("failed",server.serverInfo().get("workspaceStatus"));
+    assertFalse(Files.exists(dir.resolve(".migration-backups")));
+  }
+
+  @Test
   void serverCanBeConstructedUsingSdkStdioTransport() throws Exception {
     ArchContextMcpServer server = new ArchContextMcpServer(Files.createTempDirectory("ac-mcp"));
     ByteArrayInputStream in = new ByteArrayInputStream(new byte[0]);
