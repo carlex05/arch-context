@@ -35,6 +35,7 @@ public class Database {
         Statement s = c.createStatement()) {
       s.execute("PRAGMA foreign_keys=ON");
       run(c, "V001__initial_schema.sql");
+      s.execute("CREATE TABLE IF NOT EXISTS index_revision (revision TEXT PRIMARY KEY)");
     } catch (Exception e) {
       throw new IllegalStateException(
           "Cannot migrate SQLite database at " + dbPath + ": " + e.getMessage(), e);

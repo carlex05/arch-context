@@ -3,6 +3,7 @@ package dev.archcontext.domain;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 public final class Models {
@@ -528,8 +529,36 @@ public final class Models {
     }
   }
 
+  public record RuleApplicability(String scope,String enforcement,List<String> specificationIds,
+      List<String> requirementIds,List<String> repositoryIds,List<String> repositoryTypes,
+      List<String> languages,List<String> technologies) {
+    public RuleApplicability {
+      scope=Objects.requireNonNullElse(scope,"inherit");
+      enforcement=Objects.requireNonNullElse(enforcement,"mandatory");
+      specificationIds=copy(specificationIds);
+      requirementIds=copy(requirementIds);
+      repositoryIds=copy(repositoryIds);
+      repositoryTypes=copy(repositoryTypes);
+      languages=copy(languages);
+      technologies=copy(technologies);
+      if (!Set.of("inherit","global","specification","requirement","technology","repository").contains(scope)
+          || !Set.of("mandatory","advisory").contains(enforcement)
+          || scope.equals("specification") && specificationIds.isEmpty()
+          || scope.equals("requirement") && requirementIds.isEmpty()
+          || scope.equals("technology") && technologies.isEmpty()
+          || scope.equals("repository") && repositoryIds.isEmpty() && repositoryTypes.isEmpty() && languages.isEmpty())
+        throw new IllegalArgumentException("Invalid guideline rule applicability");
+    }
+    private static List<String> copy(List<String> labels) {
+      return labels==null?List.of():List.copyOf(labels);
+    }
+  }
+
   public record GuidelineRule(
-      String id, String description, String statement, String rationale, RuleExamples examples) {
+      String id, String description, String statement, String rationale, RuleExamples examples, RuleApplicability applicability) {
+    public GuidelineRule(String id,String description,String statement,String rationale,RuleExamples examples) {
+      this(id,description,statement,rationale,examples,null);
+    }
     public GuidelineRule(String id, String description) {
       this(id, description, null, null, null);
     }

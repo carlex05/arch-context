@@ -15,20 +15,55 @@ public class ImportService {
   private final RepositoryService repoService = new RepositoryService();
 
   public void importWorkspace(Path root) {
+    refresh(root, Set.of(), null, null);
+  }
+
+  /**
+   * Stamp the SQLite revision in the same SQL transaction as all derived rows. An unmarked,
+   * externally changed or legacy index takes the full rebuild path.
+   */
+  boolean refresh(Path root, Set<String> paths, String expected, String next) {
     try {
-      Path dir = root.resolve(".archcontext");
+      Path dir = root.resolve(WorkspaceService.DIR);
       Database db = new Database(dir.resolve("archcontext.db"));
       db.migrate();
-      try (Connection c = db.connect()) {
+      try (Connection c = db.connect();
+          Statement meta = c.createStatement()) {
         c.setAutoCommit(false);
-        clear(c);
-        importSolution(c, dir);
-        importRepositories(c, root);
-        importDocumentDir(c, dir.resolve("specs"), "spec");
-        importDocumentDir(c, dir.resolve("adrs"), "adr");
-        importDocumentDir(c, dir.resolve("guidelines"), "guideline");
-        importDocumentDir(c, dir.resolve("reviews"), "review");
+        boolean incremental;
+        try (ResultSet rs = meta.executeQuery("SELECT revision FROM index_revision")) {
+          incremental = expected != null && rs.next() && expected.equals(rs.getString(1));
+        }
+        if (!incremental) {
+          clear(c);
+          importSolution(c, dir);
+          importRepositories(c, root);
+          importDocumentDir(c, dir.resolve("specs"), "spec");
+          importDocumentDir(c, dir.resolve("adrs"), "adr");
+          importDocumentDir(c, dir.resolve("guidelines"), "guideline");
+          importDocumentDir(c, dir.resolve("reviews"), "review");
+        } else {
+          if (paths.contains("repositories.yaml")) {
+            meta.executeUpdate("DELETE FROM repositories");
+            deleteDocument(c, "repositories", "repositories");
+            importRepositories(c, root);
+          }
+          for (String name : paths)
+            if (name.startsWith("specs/")) {
+              Path file = dir.resolve(name);
+              var spec = yaml.read(file).spec;
+              deleteSpec(c, spec.id());
+              importSpec(c, spec, file, Files.readString(file));
+            }
+        }
+        meta.executeUpdate("DELETE FROM index_revision");
+        if (next != null)
+          try (var insert = c.prepareStatement("INSERT INTO index_revision VALUES (?)")) {
+            insert.setString(1, next);
+            insert.executeUpdate();
+          }
         c.commit();
+        return incremental;
       }
     } catch (Exception e) {
       throw new IllegalStateException("Import failed: " + e.getMessage(), e);
@@ -47,6 +82,9 @@ public class ImportService {
       String content = Files.readString(specFile);
       try (Connection c = db.connect()) {
         c.setAutoCommit(false);
+        try (var stmt = c.createStatement()) {
+          stmt.executeUpdate("DELETE FROM index_revision");
+        }
         deleteSpec(c, previousSpecId);
         if (!Objects.equals(previousSpecId, specId)) {
           deleteSpec(c, specId);
@@ -72,6 +110,9 @@ public class ImportService {
       String content = Files.readString(reviewFile);
       try (Connection c = db.connect()) {
         c.setAutoCommit(false);
+        try (var stmt = c.createStatement()) {
+          stmt.executeUpdate("DELETE FROM index_revision");
+        }
         deleteDocument(c, "review", previousReviewId);
         if (!Objects.equals(previousReviewId, review.id())) {
           deleteDocument(c, "review", review.id());

@@ -26,7 +26,15 @@ final class ContextPages {
   static Map<String, Object> briefing(Map<String, Object> out, Query q, Set<String> required) {
     var pages = new ContextPages();
     for (String name :
-        List.of("elements", "relationships", "details", "measurements", "provenance", "derived")) {
+        List.of(
+            "elements",
+            "relationships",
+            "governance",
+            "details",
+            "measurements",
+            "provenance",
+            "derived")) {
+      if (name.equals("governance") && !"paged".equals(q.governanceMode())) continue;
       if (!(out.get(name) instanceof List<?> records)) continue;
       var page = new ArrayList<Object>();
       out.put(name, page);
@@ -65,7 +73,7 @@ final class ContextPages {
     out.put("offset", start);
     out.put("totalOptionalItems", end);
     if (start < end) out.put("nextOffset", start);
-    if (measure(out, q) > q.tokenBudget()) return finish(out, q);
+
     int limit = Math.min(end - start, Objects.requireNonNullElse(q.pageSize(), 500));
     for (int i = start; i < start + limit; i++) {
       var item = items.get(i);
@@ -76,10 +84,17 @@ final class ContextPages {
         if (i == start) {
           // A single optional record can be larger than the remainder. Deliver the
           // mandatory context and tell clients exactly how to resume this page.
-          int minimum = (int) out.get("estimatedTokens");
+          int minimum = minimum(out);
           item.remove.run();
           out.put("nextOffset", i);
           out.put("nextItemMinimumBudget", minimum);
+          if (minimum(out) > minimum) {
+            // A tiny record can cost less than the continuation hint itself.
+            out.remove("nextItemMinimumBudget");
+            item.append.run();
+            if (i + 1 < end) out.put("nextOffset", i + 1);
+            else out.remove("nextOffset");
+          }
           return finish(out, q);
         }
         item.remove.run();

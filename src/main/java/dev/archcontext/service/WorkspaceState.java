@@ -17,6 +17,16 @@ record WorkspaceState(SortedMap<String, String> files) {
     files = Collections.unmodifiableSortedMap(new TreeMap<>(files));
   }
 
+  static Object canonical(Object o) {
+    if (o instanceof List<?> l) return l.stream().map(WorkspaceState::canonical).toList();
+    if (o instanceof Map<?, ?> m) {
+      var sorted = new TreeMap<String, Object>();
+      m.forEach((k, v) -> sorted.put(k.toString(), canonical(v)));
+      return sorted;
+    }
+    return o;
+  }
+
   static String hash(Object value) {
     try {
       return HexFormat.of()

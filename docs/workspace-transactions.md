@@ -90,3 +90,41 @@ individual write semantics. Use this batch tool for cross-file atomicity.
   out of the publication window. Direct readers may observe intermediate files.
   Windows NIO lacks directory fsync here. Process interruption tests do not
   establish power-loss durability on every filesystem.
+
+## Beta 4 concurrency and diagnostics
+
+Independent MCP processes acquire shared read locks for queries and snapshot
+capture. Writers acquire an exclusive lock to compare and publish. A short
+admission lock prevents incoming readers from overtaking a publisher that has
+already entered the queue. Contention uses randomized backoff bounded by eight
+seconds per acquisition. A reader that detects a pending journal reacquires
+exclusive access for recovery. One server still serializes its own workspace
+requests. This is snapshot consistency through cooperative file locks, with
+no historical versions available during publication.
+
+Preparation and journal serialization happen outside the publication lock.
+Candidate validation still rebuilds a disposable index. On commit the live
+SQLite index refreshes changed specifications and the repository catalog
+when affected, in one SQL transaction with a revision stamp. Architecture
+fragments have no SQL rows. A missing or mismatched stamp triggers a full
+rebuild. The first transaction on an older workspace can therefore take longer.
+
+Compare `indexRevision` with `workspaceRevision` from `get_workspace_format`.
+An unknown stamp is possible after a legacy write or standalone import.
+`get_server_info.performance` reports cumulative per-process counts and
+microseconds for lock waits, shared/exclusive sections, validation, index
+refresh and response serialization. Use deltas between samples.
+
+### Reproducing the checks
+
+1. Run `mvn clean package` on JDK 21. PublicationCrashTest starts disposable
+   child JVMs, waits for a signal at five precise publication boundaries,
+   kills the child and verifies rollback or completion, search and retries.
+   The production JAR contains no crash controls.
+2. Run `python3 scripts/check-mcp-session.py` for persistent stdio checks.
+3. Run `python3 scripts/check-mcp-concurrency.py` for separate reader-only
+   and mixed runs with 2, 3, 5 and 10 processes. Each uses 20 synchronized
+   rounds. The script owns its temporary example workspace. It explicitly
+   replans independent synthetic changes after revision conflicts, reporting
+   replans separately. Its latencies include verification and replanning.
+   Compare results on the same machine and workload before drawing conclusions.

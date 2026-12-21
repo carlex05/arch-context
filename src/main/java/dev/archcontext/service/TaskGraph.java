@@ -14,6 +14,7 @@ final class TaskGraph {
   final Set<String> skippedLinks=new TreeSet<>();
   final Map<String,Relationship> selected=new TreeMap<>();
   final List<Viewpoint> points;
+  final List<Object> excluded=new ArrayList<>();
   private final TaskContextService.Query q;
   private final Set<String> members=new HashSet<>();
 
@@ -78,7 +79,7 @@ final class TaskGraph {
           && (rule.direction().equals("both") || rule.direction().equals(forward?"outgoing":"incoming"));
     }
     if (type.equals("Association")) return false;
-    boolean impact=q.task().equals("impact");
+    boolean impact=q.perspective().equals("impact") || (q.perspective().equals("auto") && q.task().equals("impact"));
     // Upward traceability must not fan back out through a shared outcome or goal.
     if (!impact && type.equals("Realization") && !forward && !roots.contains(from)
         && Metamodel.TYPES.get(nodes.get(from).type()).domain()==Metamodel.Domain.MOTIVATION) return false;
@@ -95,6 +96,24 @@ final class TaskGraph {
     };
   }
 
+  private boolean accepts(Element candidate) {
+    var domain=Metamodel.TYPES.get(candidate.type()).domain();
+    return switch(q.perspective()) {
+      case "business" -> Set.of("MOTIVATION","BUSINESS","STRATEGY","COMMON").contains(domain.name());
+      case "technical" -> Set.of("COMMON","APPLICATION","TECHNOLOGY","CROSS_DOMAIN").contains(domain.name());
+      case "operational" -> Set.of("COMMON","APPLICATION","TECHNOLOGY","IMPLEMENTATION_MIGRATION").contains(domain.name());
+      case "data" -> Set.of("DataObject","BusinessObject","Artifact","ApplicationComponent","ApplicationInterface","Service","Process","Function").contains(candidate.type());
+      case "governance" -> domain==Metamodel.Domain.MOTIVATION;
+      case "auto" -> filtered() || !q.traversal().isEmpty() || !q.task().equals("analysis") ||
+          domain==Metamodel.Domain.MOTIVATION || domain==Metamodel.Domain.STRATEGY;
+      default -> true;
+    };
+  }
+
+  private void exclude(Relationship r,String from,String reason) {
+    if (q.explainSelection()) excluded.add(Map.of("excludedEdge",r.id(),"from",from,"reason",reason));
+  }
+
   private void walk() {
     var queue=new ArrayDeque<>(roots);
     for (String id : roots) paths.put(id,new Step(null,null,0));
@@ -103,15 +122,16 @@ final class TaskGraph {
       int depth=paths.get(id).depth()+1;
       if (depth>q.maxDepth()) continue;
       for (Relationship r : adjacency.getOrDefault(id,List.of())) {
-        if (!follow(r,id,depth)) continue;
+        if (!follow(r,id,depth)) { exclude(r,id,"direction-or-traversal"); continue; }
         String next=r.source().equals(id)?r.target():r.source();
         Element e=nodes.get(next);
         if (e==null) { skippedLinks.add(r.id()); continue; }
-        if (!allowed(e,roots.contains(next))) continue;
+        if (!allowed(e,roots.contains(next))) { exclude(r,id,"selector"); continue; }
         if (filtered() && points.stream().noneMatch(p->p.elementTypes().contains(e.type())
-            && p.elementTypes().contains(nodes.get(id).type()) && p.relationshipTypes().contains(r.type()))) continue;
-        if (!filtered() && q.traversal().isEmpty() && q.task().equals("analysis") && Metamodel.TYPES.get(e.type()).domain()!=Metamodel.Domain.MOTIVATION
-            && Metamodel.TYPES.get(e.type()).domain()!=Metamodel.Domain.STRATEGY) continue;
+            && p.elementTypes().contains(nodes.get(id).type()) && p.relationshipTypes().contains(r.type()))) {
+          exclude(r,id,"viewpoint"); continue;
+        }
+        if (!roots.contains(next) && !accepts(e)) { exclude(r,id,"perspective"); continue; }
         selected.put(r.id(),r);
         if (paths.putIfAbsent(next,new Step(id,r,depth))==null) queue.add(next);
         if (paths.size()>5000 || selected.size()>15000)

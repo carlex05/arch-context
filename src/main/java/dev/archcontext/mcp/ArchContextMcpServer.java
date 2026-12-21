@@ -90,6 +90,7 @@ public class ArchContextMcpServer {
     info.put("buildTimestamp", build.buildTimestamp());
     info.put("workspaceStatus", state);
     info.put("startupMillis", startupMillis);
+    info.put("performance",transactions.metrics());
     String running = activeTool;
     if (running != null) info.put("activeTool", running);
     if (failure != null) info.put("startupError", failure);
@@ -184,7 +185,7 @@ public class ArchContextMcpServer {
                 var format = new WorkspaceFormatService();
                 return Map.of("formatVersion", format.detect(root), "metamodel", "ArchiMate",
                     "metamodelVersion", WorkspaceFormatService.METAMODEL_VERSION,
-                    "workspaceRevision",transactions.revisionLocked());
+                    "workspaceRevision",transactions.revisionLocked(),"indexRevision",transactions.indexRevision());
               } catch (IOException e) {
                 throw new IllegalStateException(e);
               }
@@ -1453,6 +1454,11 @@ public class ArchContextMcpServer {
       fields.put(key,Map.of("type","array","items",Map.of("type","string")));
     fields.put("detail",Map.of("type","string","enum",List.of("overview","architecture","design","implementation","evidence")));
     fields.put("maxDepth",integerProperty("0..8, default 3"));
+    fields.put("governanceMode",Map.of("type","string","enum",List.of("complete","paged"),
+        "description","Default complete. In strict paged briefings, collect every page before relying on constraints."));
+    fields.put("perspective",Map.of("type","string","enum",List.of("auto","business","business-to-technical","technical","data","operational","impact","governance")));
+    fields.put("explainSelection",booleanProperty("Page through guideline and traversal decisions"));
+    fields.put("technologies",stringArrayProperty("Explicit technology tags used for rule matching"));
     fields.put("budgetMode",Map.of("type","string","enum",List.of("soft","strict")));
     fields.put("includeGuidelines",Map.of("type","string","enum",List.of("applicable","all","none")));
     fields.put("includeChangeLog",Map.of("type","string","enum",List.of("none","all")));
@@ -1498,7 +1504,15 @@ public class ArchContextMcpServer {
       if (data instanceof WriteResult w && (w.object() instanceof Spec ||
           (w.object() instanceof Map<?,?> related && related.values().stream().anyMatch(Spec.class::isInstance))))
         data = new WriteResult(w.changed(),w.dryRun(),w.updatedFiles(),w.summary(),w.validation(),null);
+      long encodingStart=System.nanoTime();
       String content = Json.write(data);
+      transactions.recordTime("serialization",encodingStart);
+      if (data instanceof Map<?,?> m && "strict".equals(arguments==null?null:arguments.get("budgetMode"))
+          && m.get("tokenBudget") instanceof Number budget) {
+        int bytes=content.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        if (bytes>3*budget.intValue() || !Integer.valueOf((bytes+2)/3).equals(m.get("estimatedTokens")))
+          throw new IllegalArgumentException("CONTEXT_SIZE_MISMATCH");
+      }
       boolean isToolError =
           (data instanceof WriteResult result && !result.validation().errors().isEmpty())
               || (data instanceof WriteValidation validation && !validation.errors().isEmpty());
@@ -1531,6 +1545,10 @@ public class ArchContextMcpServer {
         activeTool = name;
         try {
           if ("apply_workspace_changes".equals(name)) return work.get();
+          if (name.startsWith("get_") || name.startsWith("list_") || name.startsWith("validate_")
+              || name.startsWith("suggest_") || java.util.Set.of("resources/read","assess_context",
+                 "explain_context","expand_context","analyze_impact","derive_architecture_relationships",
+                 "search_context","resolve_repository_by_path").contains(name)) return transactions.read(work);
           return transactions.locked(() -> {
             try { return work.get(); }
             finally { writer.awaitPendingSpecIndexing(); }
@@ -1709,7 +1727,7 @@ public class ArchContextMcpServer {
         Map.entry("title", stringProperty("Guideline title")),
         Map.entry("category", stringProperty("Guideline category")),
         Map.entry("appliesTo", Map.of("type", "object", "description", "Guideline scope")),
-        Map.entry("rules", arrayProperty("Guideline rules")),
+        Map.entry("rules", arrayProperty("Rule id, statement, optional applicability {scope, enforcement, specificationIds, requirementIds, repositoryIds, repositoryTypes, languages, technologies}")),
         Map.entry("references", stringArrayProperty("External references")),
         Map.entry("relatedAdrs", stringArrayProperty("Related ADR ids")),
         Map.entry("relatedSpecs", stringArrayProperty("Related spec ids")),

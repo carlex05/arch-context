@@ -99,7 +99,8 @@ def exercise(p, version):
     tx.update(dryRun=False, proposalHash=preview["proposalHash"])
     receipt = tool("apply_workspace_changes", **tx)
     assert receipt["status"]=="COMMITTED" and receipt==tool("apply_workspace_changes", **tx)
-    assert receipt["workspaceRevision"]==tool("get_workspace_format")["workspaceRevision"]
+    confirmed = tool("get_workspace_format")
+    assert receipt["workspaceRevision"] == confirmed["workspaceRevision"] == confirmed["indexRevision"]
     brief = tool("get_task_context", **spec, requirementIds=["FR-004"], task="analysis",
                  budgetMode="strict", tokenBudget=1200, includeEvidence=False)
     assert brief["estimatedTokens"]<=1200 and not brief["budgetExceeded"]

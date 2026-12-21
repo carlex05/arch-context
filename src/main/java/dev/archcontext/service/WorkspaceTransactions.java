@@ -9,6 +9,8 @@ import java.io.IOException;
 import java.nio.channels.*;
 import java.nio.file.*;
 import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.function.*;
 
 /**
@@ -22,7 +24,26 @@ public final class WorkspaceTransactions {
 
   private record Entry(String before, String after) {}
 
-  private record Journal(String key, SortedMap<String, Entry> entries) {}
+  private record Journal(
+      String key,
+      SortedMap<String, Entry> entries,
+      String baseRevision,
+      String candidateRevision) {}
+
+  private final Map<String, LongAdder> timings = new ConcurrentHashMap<>();
+
+  public void recordTime(String name, long start) {
+    timings
+        .computeIfAbsent(name + "Micros", k -> new LongAdder())
+        .add((System.nanoTime() - start) / 1000);
+    timings.computeIfAbsent(name + "Count", k -> new LongAdder()).increment();
+  }
+
+  public Map<String, Long> metrics() {
+    var out = new TreeMap<String, Long>();
+    timings.forEach((k, v) -> out.put(k, v.sum()));
+    return out;
+  }
 
   private record Receipt(String request, Map<String, Object> response) {}
 
@@ -50,16 +71,66 @@ public final class WorkspaceTransactions {
     return lockedIO(request::get);
   }
 
+  public <T> T read(Supplier<T> request) {
+    return access(true, request::get);
+  }
+
   private <T> T lockedIO(IORequest<T> request) {
+    return access(false, request);
+  }
+
+  // Byte 0 is a turnstile. A waiting publisher keeps new readers from
+  // repeatedly overtaking it. Byte 1 protects the committed snapshot.
+  // Legacy whole-file locks also overlap both ranges.
+  private FileLock acquire(FileChannel ch, long position, boolean shared, long deadline)
+      throws IOException {
+    int delay = 2;
+    while (true) {
+      var lock = ch.tryLock(position, 1, shared);
+      if (lock != null) return lock;
+      if (System.nanoTime() >= deadline)
+        throw new IllegalArgumentException("WORKSPACE_BUSY: retry");
+      try {
+        Thread.sleep(ThreadLocalRandom.current().nextInt(1, delay + 1));
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new IllegalArgumentException("Interrupted waiting for workspace", e);
+      }
+      delay = Math.min(delay * 2, 40);
+    }
+  }
+
+  private <T> T access(boolean shared, IORequest<T> request) {
+    long start = System.nanoTime();
+    long deadline = start + TimeUnit.SECONDS.toNanos(8);
     try {
       regular(dir);
       try (var channel =
-              FileChannel.open(
-                  dir.resolve(".migration.lock"), WRITE, CREATE, LinkOption.NOFOLLOW_LINKS);
-          var lock = channel.tryLock()) {
-        if (lock == null) throw new IllegalArgumentException("WORKSPACE_BUSY: retry");
-        recover();
-        return request.get();
+          FileChannel.open(
+              dir.resolve(".migration.lock"), READ, WRITE, CREATE, LinkOption.NOFOLLOW_LINKS)) {
+        while (true) {
+          FileLock data;
+          try (var gate = acquire(channel, 0, false, deadline)) {
+            data = acquire(channel, 1, shared, deadline);
+          }
+          try (data) {
+            recordTime("lockWait", start);
+            long acquired = System.nanoTime();
+            String metric = shared ? "sharedLock" : "exclusiveLock";
+            try {
+              if (shared) {
+                regular(log);
+                if (Files.exists(log.resolve(PENDING), LinkOption.NOFOLLOW_LINKS)) {
+                  shared = false;
+                  continue;
+                }
+              } else recover();
+              return request.get();
+            } finally {
+              recordTime(metric, acquired);
+            }
+          }
+        }
       }
     } catch (OverlappingFileLockException e) {
       throw new IllegalArgumentException("WORKSPACE_BUSY: retry", e);
@@ -104,6 +175,18 @@ public final class WorkspaceTransactions {
     }
   }
 
+  public String indexRevision() {
+    Path db = dir.resolve("archcontext.db");
+    if (!Files.isRegularFile(db, LinkOption.NOFOLLOW_LINKS)) return "unknown";
+    try (var connection = new dev.archcontext.storage.Database(db).connect();
+        var statement = connection.createStatement();
+        var rows = statement.executeQuery("SELECT revision FROM index_revision")) {
+      return rows.next() ? rows.getString(1) : "unknown";
+    } catch (java.sql.SQLException legacy) {
+      return "unknown";
+    }
+  }
+
   public String revisionLocked() {
     try {
       return snapshot().revision();
@@ -135,12 +218,13 @@ public final class WorkspaceTransactions {
           "Supply transactionId, expectedRevision, 1..256 operations and optional"
               + " dryRun/proposalHash");
     String key = hash(id);
-    var ordered = ops.stream().map(WorkspaceTransactions::canonical).toList();
+    var ordered = ops.stream().map(WorkspaceState::canonical).toList();
     String request = hash(List.of(expected, ordered));
     Path receipt = log.resolve(key + ".json");
     var origins = new HashMap<String, String>();
     var before =
-        lockedIO(
+        access(
+            true,
             () -> {
               var prior = replay(receipt, request, preview, args);
               if (prior != null) return new Base(null, prior);
@@ -157,7 +241,9 @@ public final class WorkspaceTransactions {
     String proposal = hash(List.of(request, diff));
     if (!proposal.equals(args.getOrDefault("proposalHash", proposal)))
       throw new IllegalArgumentException("PROPOSAL_MISMATCH");
+    long validating = System.nanoTime();
     var validation = validate(next);
+    recordTime("validation", validating);
     if (!validation.errors().isEmpty())
       throw new IllegalArgumentException(
           "INVALID_WORKSPACE: " + validation.errors().stream().limit(10).toList());
@@ -179,24 +265,25 @@ public final class WorkspaceTransactions {
             validation.warnings().size());
     if (preview) return response;
     checkpoint.accept("validated");
+    var entries = new TreeMap<String, Entry>();
+    for (String file : diff.files()) {
+      target(file);
+      entries.put(file, new Entry(base.files().get(file), next.files().get(file)));
+    }
+    String journal = Json.write(new Journal(key, entries, expected, diff.candidateRevision()));
+    if (!Json.MAPPER.readValue(journal, Journal.class).entries.equals(entries))
+      throw new IOException("Journal verification failed");
     return lockedIO(
         () -> {
           var prior = replay(receipt, request, false, args);
           if (prior != null) return prior;
           if (!snapshot().equals(base))
             throw new IllegalArgumentException("REVISION_CONFLICT: refresh workspace");
-          var entries = new TreeMap<String, Entry>();
-          for (String file : diff.files()) {
-            target(file);
-            entries.put(file, new Entry(base.files().get(file), next.files().get(file)));
+          if (Files.notExists(log.resolve(".gitignore"))) {
+            Files.createDirectories(log);
+            replace(log.resolve(".gitignore"), "*\n");
+            sync(dir);
           }
-          Files.createDirectories(log);
-          replace(log.resolve(".gitignore"), "*\n");
-          sync(dir);
-          String journal = Json.write(new Journal(key, entries));
-          // Refuse to publish a journal beyond the configured parser limits.
-          if (!Json.MAPPER.readValue(journal, Journal.class).entries.equals(entries))
-            throw new IOException("Journal verification failed");
           replace(log.resolve(PENDING), journal);
           try {
             checkpoint.accept("prepared");
@@ -215,7 +302,7 @@ public final class WorkspaceTransactions {
             recover();
             throw e;
           }
-          recover();
+          finishCommit(new Journal(key, entries, expected, diff.candidateRevision()), true);
           return response;
         });
   }
@@ -236,16 +323,6 @@ public final class WorkspaceTransactions {
       return prior.response;
     }
     return null;
-  }
-
-  private static Object canonical(Object o) {
-    if (o instanceof List<?> l) return l.stream().map(WorkspaceTransactions::canonical).toList();
-    if (o instanceof Map<?, ?> m) {
-      var sorted = new TreeMap<String, Object>();
-      m.forEach((k, v) -> sorted.put(k.toString(), canonical(v)));
-      return sorted;
-    }
-    return o;
   }
 
   private dev.archcontext.domain.Models.WriteValidation validate(WorkspaceState next)
@@ -336,9 +413,26 @@ public final class WorkspaceTransactions {
         sync(path.getParent());
       } else replace(path, wanted);
     }
-    if (committed && !journal.entries.isEmpty()) {
+    if (committed) {
+      String current = snapshot().revision();
+      if (!current.equals(journal.candidateRevision))
+        journal = new Journal(journal.key, journal.entries, null, current);
+    }
+    finishCommit(journal, committed);
+  }
+
+  private void finishCommit(Journal journal, boolean committed) throws IOException {
+    Path pending = log.resolve(PENDING);
+    if (committed) {
       try {
-        new ImportService().importWorkspace(root);
+        long started = System.nanoTime();
+        String actual = journal.candidateRevision;
+        if (actual == null) actual = snapshot().revision();
+        boolean incremental =
+            new ImportService()
+                .refresh(root, journal.entries.keySet(), journal.baseRevision, actual);
+        recordTime(incremental ? "incrementalIndex" : "fullIndex", started);
+        checkpoint.accept("indexed");
       } catch (IllegalStateException e) {
         throw new IOException(
             "COMMITTED_INDEX_PENDING: retry with the same transactionId. " + e.getMessage(), e);

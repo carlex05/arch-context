@@ -205,3 +205,87 @@ with an element ID and the original selection to inspect one element.
 Spec write responses omit the full spec body. Read it explicitly if needed.
 
 For changes spanning several documents see [workspace transactions](workspace-transactions.md).
+
+## Beta 4 selection and progressive governance
+
+`task` selects the job and its checks. `perspective` limits the traversal.
+Use `business-to-technical` to follow incoming realizations from a requirement
+during analysis. Strict architecture-only requests default to this perspective.
+For the previous analysis behavior choose `auto`. Other options are `business`,
+`technical`, `data`, `operational`, `impact` and `governance`. These are
+ArchContext presets. Authored viewpoints, domain and audience filters still
+apply. A preset cannot invent edges absent from the model.
+
+For an initial small briefing on the example workspace try
+
+```json
+{
+  "specId": "SPEC-001",
+  "requirementIds": ["FR-001"],
+  "task": "analysis",
+  "perspective": "business-to-technical",
+  "detail": "overview",
+  "budgetMode": "strict",
+  "tokenBudget": 1200,
+  "includeEvidence": false,
+  "governanceMode": "paged"
+}
+```
+
+By default `governanceMode` is `complete`. Mandatory governance stays together.
+When a strict response reports `insufficient_budget`, repeat with the suggested
+minimum on the same revision. If it exceeds 100000, narrow the request.
+The minimum covers the required content and continuation metadata. The next
+optional record may require a larger budget.
+
+Use `paged` only for an explicitly progressive strict briefing. It labels
+coverage incomplete and exposes `governanceTotal`. Keep the same query,
+including detail, and use the revision and offsets described above. Collect
+**all** governance records before relying on the rules for implementation.
+The offset counts all paged records, including graph records. Group repeated
+spec fields by spec ID and concatenate list values. A single record is never
+cut mid-text. Expansions still require complete governance. In strict overview
+mode repository change details and open questions are individually expandable
+through the detail pages.
+
+The context revision hashes the selected graph, its provenance and relevant
+inputs after traversal. A disconnected element does not invalidate a briefing.
+New reachable edges or applicable rules do. Changes to selected documents,
+the solution or the applicable viewpoint set can still invalidate a briefing.
+Expansion also returns `entityRevision` for the individual element. Only
+`workspaceRevision` is a valid precondition for writes.
+
+### Rule-level applicability
+
+This optional YAML extension belongs to ArchContext. Existing rules inherit
+their guideline scope. Explicit non-inherited scopes override the family
+filters. Combine selectors to narrow a rule. For example
+
+```yaml
+rules:
+  - id: sensitive-data
+    statement: Exclude credentials from logs.
+    applicability:
+      scope: global
+      enforcement: mandatory
+      repositoryTypes: [backend]
+  - id: consent
+    statement: Record consent before enabling this feature.
+    applicability:
+      scope: requirement
+      specificationIds: [SPEC-001]
+      requirementIds: [FR-001]
+  - id: bind
+    statement: Bind query parameters.
+    applicability:
+      scope: technology
+      technologies: [SQL]
+```
+
+Supported scopes are inherit, global, repository, specification, requirement
+and technology. Filters can also include repositoryIds and languages. Supply
+`technologies` as explicit case-sensitive tags on the task query. If no tags
+are supplied, keep potentially mandatory technology rules and report a
+verification gap. Advisory rules use `enforcement: advisory` and appear in
+optional details. Set `explainSelection: true` to include rule decisions and
+edge exclusions encountered during traversal. Use the same switch on retries.

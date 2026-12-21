@@ -37,7 +37,7 @@ final class TaskSources {
       }
     }
     var repositories=new RepositoryService().list(root);
-    revisionInputs.add(repositories);
+
     if (q.repositoryId()!=null) {
       if (repositories.stream().noneMatch(r->r.id().equals(q.repositoryId())))
         throw new IllegalArgumentException("Unknown repository: "+q.repositoryId());
@@ -45,6 +45,7 @@ final class TaskSources {
     }
     for (var repo : repositories) {
       if (!repos.contains(repo.id())) continue;
+      revisionInputs.add(repo);
       for (var component : repo.components()) {
         String projected=ArchitectureContextService.projectedId("component:"+repo.id(),component.id());
         if (graph.paths.containsKey(projected)) primary.add(projected);
@@ -76,22 +77,38 @@ final class TaskSources {
     for (Path file : files("guidelines")) {
       var g=yaml.read(file).guideline;
       if (g==null) continue;
-      revisionInputs.add(g);
       if (q.includeGuidelines().equals("none") || q.architectureOnly()) continue;
-      if (q.includeGuidelines().equals("applicable") && !g.relatedSpecs().isEmpty()
-          && !intersects(specs,g.relatedSpecs())) continue;
-      var a=g.appliesTo();
-      boolean global=a==null || ((a.repositoryIds().isEmpty() || a.repositoryIds().contains("*"))
-          && a.languages().isEmpty() && a.repositoryTypes().isEmpty());
-      if (!global && repositories.stream().noneMatch(r->repos.contains(r.id()) && matches(a,r))) continue;
-      decisions.addAll(g.relatedAdrs());
-      for (var rule : g.rules())
-        rules.add(Map.of("guideline",g.id(),"rule",text(rule.id(),"unidentified"),"text",text(rule.statement(),rule.description())));
+      boolean included=false;
+      for (var rule:g.rules()) {
+        String reason=exclusion(g,rule,q,repositories,graph);
+        String id=text(rule.id(),"unidentified");
+        var policy=rule.applicability();
+        if (q.explainSelection()) {
+          var decision=Map.of("guideline",g.id(),"rule",id,"selected",reason==null,
+              "reason",reason!=null?reason:policy==null?"guideline-match":policy.scope()+"-match");
+          detailItems.add(decision);
+          revisionInputs.add(decision);
+        }
+        if (reason!=null) continue;
+        included=true;
+        var item=new LinkedHashMap<String,Object>();
+        item.put("guideline",g.id());
+        item.put("rule",id);
+        item.put("text",text(rule.statement(),rule.description()));
+        if (policy!=null) item.put("enforcement",policy.enforcement());
+        if (policy!=null && policy.enforcement().equals("advisory")) detailItems.add(item);
+        else rules.add(item);
+        revisionInputs.add(List.of(g.id(),rule));
+      }
+      if (included) {
+        decisions.addAll(g.relatedAdrs());
+        revisionInputs.add(g.relatedAdrs());
+      }
     }
     for (Path file : files("adrs")) {
       Adr adr=yaml.read(file).adr;
       if (adr==null) continue;
-      revisionInputs.add(adr);
+
       boolean linked=decisions.remove(adr.id());
       if (!linked && q.strict() && adr.relatedSpecs()!=null && !adr.relatedSpecs().isEmpty() && !intersects(specs,adr.relatedSpecs())) continue;
       if (!linked && !intersects(repos,adr.affectedRepositories()) && !intersects(specs,adr.relatedSpecs())) continue;
@@ -99,12 +116,44 @@ final class TaskSources {
         if (linked) gaps.add("verify-adr:"+adr.id());
         continue;
       }
+      revisionInputs.add(adr);
       if (!present(adr.decision())) gaps.add("missing-decision:"+adr.id());
       rules.add(Map.of("adr",adr.id(),"decision",text(adr.decision(),"")));
       if (q.includeEvidence() && q.detail().equals("evidence")) detailItems.add(Map.of("adr",adr.id(),
           "context",text(adr.context(),""),"consequences",Objects.requireNonNullElse(adr.consequences(),List.of())));
     }
     decisions.forEach(id->gaps.add("missing-adr:"+id));
+  }
+
+  private String exclusion(Guideline g,GuidelineRule rule,TaskContextService.Query q,
+                           List<RepositoryDefinition> repositories,TaskGraph graph) {
+    var p=rule.applicability();
+    boolean inherit=p==null || p.scope().equals("inherit");
+    if (inherit && q.includeGuidelines().equals("applicable") && !g.relatedSpecs().isEmpty()
+        && !intersects(specs,g.relatedSpecs())) return "other-specification";
+    var a=inherit?g.appliesTo():null;
+    if (p!=null) {
+      if (!p.specificationIds().isEmpty() && !intersects(specs,p.specificationIds())) return "specification";
+      if (!p.requirementIds().isEmpty()) {
+        boolean hit=selected.entrySet().stream().anyMatch(e->
+            (p.specificationIds().isEmpty() || intersects(Set.of(e.getKey()),p.specificationIds()))
+            && intersects(e.getValue(),p.requirementIds()));
+        if (!hit && !intersects(graph.roots,p.requirementIds())) return "requirement";
+      }
+      if (!p.technologies().isEmpty() && !intersects(new TreeSet<>(q.technologies()),p.technologies())) {
+        if (!q.technologies().isEmpty()) return "technology";
+        gaps.add("verify-technology:"+g.id()+":"+rule.id());
+      }
+    }
+    var extra=p==null?null:new AppliesTo(p.repositoryIds(),p.languages(),p.repositoryTypes());
+    if (global(a) && global(extra)) return null;
+    return repositories.stream().anyMatch(r->repos.contains(r.id()) && (a==null || matches(a,r))
+        && (extra==null || matches(extra,r)))?null:"repository";
+  }
+
+  private static boolean global(AppliesTo a) {
+    return a==null || ((a.repositoryIds().isEmpty() || a.repositoryIds().contains("*"))
+        && a.languages().isEmpty() && a.repositoryTypes().isEmpty());
   }
 
   private void addSpec(Spec s,TaskContextService.Query q) {
@@ -151,9 +200,14 @@ final class TaskSources {
       }
       else scope.put("acceptance",criteria);
     }
-    if (!changes.isEmpty()) scope.put("repositoryChanges",changes);
+    boolean overview=q.strict() && q.detail().equals("overview");
+    if (overview) {
+      scope.put("repositories",changes.stream().map(RepositoryChange::repositoryId).toList());
+      for (var c:changes) detailItems.add(Map.of("spec",s.id(),"repositoryChange",c));
+    } else if (!changes.isEmpty()) scope.put("repositoryChanges",changes);
     if (!s.openQuestions().isEmpty()) {
-      scope.put("openQuestions",s.openQuestions());
+      if (overview) for (var question:s.openQuestions()) detailItems.add(Map.of("spec",s.id(),"openQuestion",question));
+      else scope.put("openQuestions",s.openQuestions());
       gaps.add("open-questions:"+s.id());
     }
     rules.add(scope);

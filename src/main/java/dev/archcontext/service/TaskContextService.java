@@ -8,7 +8,6 @@ import dev.archcontext.util.Json;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.security.*;
 import java.util.*;
 
 /** Stateless task context over a validated model. All budgets refer to serialized JSON text. */
@@ -19,7 +18,7 @@ public final class TaskContextService {
       Integer tokenBudget,String plateauId,List<String> domains,List<String> aspects,
       Map<String,Rule> traversal,Boolean includeDerived,String revision,String elementId,
       String budgetMode,String includeGuidelines,String includeChangeLog,Boolean includeArchitecture,
-      Boolean includeEvidence,Boolean architectureOnly,Integer offset,Integer pageSize) {
+      Boolean includeEvidence,Boolean architectureOnly,Integer offset,Integer pageSize,String perspective,List<String> technologies,Boolean explainSelection,String governanceMode) {
     boolean strict() { return "strict".equals(budgetMode); }
     public Query {
       if (!present(task) || !List.of("implementation","design","analysis","testing","impact").contains(task))
@@ -41,6 +40,15 @@ public final class TaskContextService {
           (pageSize!=null && (!strict || pageSize<1 || pageSize>500)) ||
           offset<0 || (offset>0 && (!strict || !present(revision))))
         throw new IllegalArgumentException("Invalid scope or pagination. Use strict mode and revision for subsequent pages");
+      perspective=Objects.requireNonNullElse(perspective,architectureOnly && strict?"business-to-technical":"auto");
+      governanceMode=Objects.requireNonNullElse(governanceMode,"complete");
+      if (!Set.of("complete","paged").contains(governanceMode) ||
+          governanceMode.equals("paged") && (!strict || architectureOnly))
+        throw new IllegalArgumentException("Paged governance requires strict mode and governance enabled");
+      if (!Set.of("auto","business","business-to-technical","technical","data","operational","impact","governance").contains(perspective))
+        throw new IllegalArgumentException("Invalid perspective");
+      technologies=values(technologies);
+      explainSelection=Boolean.TRUE.equals(explainSelection);
       stakeholders=values(stakeholders);
       concerns=values(concerns);
       domains=values(domains);
@@ -86,7 +94,17 @@ public final class TaskContextService {
     Context model=new ArchitectureContextService().model(root,manifest);
     TaskGraph g=new TaskGraph(model,graph,q);
     TaskSources sources=new TaskSources(root,model,g,q);
-    String revision=digest(List.of(graph,model,origins,sources.revisionInputs,
+    var dependencies=new TreeSet<>(g.paths.keySet());
+    dependencies.addAll(g.selected.keySet());
+    var selectedNodes=g.paths.keySet().stream().map(g.nodes::get).toList();
+    var profiles=selectedNodes.stream().map(Element::profile).filter(Objects::nonNull).toList();
+    String revision=digest(List.of(selectedNodes,g.selected,g.skippedLinks,g.viewpoints().isEmpty()?List.of():g.points,
+        graph.profiles().stream().filter(p->profiles.contains(p.id())).toList(),
+        graph.impacts().stream().filter(i->g.roots.contains(i.requirementId())).toList(),
+        model.provenance().stream().filter(p->dependencies.contains(p.elementId())).toList(),
+        dependencies.stream().map(id->origins.getOrDefault(id,"")).toList(),
+        sources.revisionInputs,
+        q.explainSelection()?g.excluded:List.of(),q.perspective(),q.technologies(),q.explainSelection(),q.governanceMode(),q.governanceMode().equals("paged")?q.detail():"",
         Arrays.asList(q.task(),q.requirementIds(),q.specId(),q.repositoryId(),q.viewpoint(),
             q.stakeholders(),q.concerns(),q.maxDepth(),q.plateauId(),q.domains(),q.aspects(),q.traversal(),q.budgetMode(),q.includeGuidelines(),q.architectureOnly(),q.includeArchitecture(),q.includeEvidence(),q.includeChangeLog(),q.includeDerived())));
     if (q.offset()>0 && (expand || q.elementId()!=null || operation.equals("assess_context")))
@@ -101,8 +119,13 @@ public final class TaskContextService {
     var result=new LinkedHashMap<String,Object>();
     result.put("revision",revision);
     result.put("task",q.task());
+    if (!"auto".equals(q.perspective())) result.put("perspective",q.perspective());
+    if (q.explainSelection()) sources.detailItems.addAll(g.excluded);
     result.put("viewpoints",g.viewpoints());
-    if (expand) result.put("expandedElement",q.elementId());
+    if (expand) {
+      result.put("expandedElement",q.elementId());
+      result.put("entityRevision",digest(g.nodes.get(q.elementId())));
+    }
     if (!q.includeArchitecture() && (expand || operation.equals("explain_context")))
       throw new IllegalArgumentException("Expansion and paths require architecture");
     if (q.plateauId()!=null) result.put("plateauId",q.plateauId());
@@ -144,7 +167,15 @@ public final class TaskContextService {
       return finish(result,q);
     }
 
-    if (!q.architectureOnly()) result.put("governance",sources.rules);
+    if (!q.architectureOnly()) {
+      if ("paged".equals(q.governanceMode()) && !expand) {
+        var items=governanceItems(sources.rules);
+        result.put("governance",items);
+        result.put("governanceScope","paged");
+        result.put("governanceTotal",items.size());
+        result.put("coverage","incomplete");
+      } else result.put("governance",q.strict()?compact(sources.rules):sources.rules);
+    }
     if (q.task().equals("impact") && q.includeEvidence()) {
       result.put("measurements",impacts.stream().map(i->{
         if (q.detail().equals("evidence") || i.observations().isEmpty()) return i;
@@ -222,9 +253,9 @@ public final class TaskContextService {
     }
     result.put("omittedRelationshipCount",g.selected.size()-links.size());
     if (!expand && links.size()<g.selected.size()) result.put("coverage","incomplete");
-    if (!sources.detailItems.isEmpty() && !expand && !q.architectureOnly()) {
+    if ((!sources.detailItems.isEmpty() && !q.architectureOnly() || q.explainSelection() && !g.excluded.isEmpty()) && !expand) {
       var details=new ArrayList<Object>();
-      for (Object item : sources.detailItems) {
+      for (Object item : q.architectureOnly()?g.excluded:sources.detailItems) {
         int cost=size(item)+1;
         if (cost+64<=remaining) { details.add(item); remaining-=cost; }
       }
@@ -305,38 +336,76 @@ public final class TaskContextService {
     return chain;
   }
 
+  private static final com.fasterxml.jackson.databind.ObjectMapper COMPACT=Json.MAPPER.copy()
+      .setSerializationInclusion(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY);
+  private static Object compact(Object value) {
+    return COMPACT.convertValue(value,Object.class);
+  }
+
+  // Only an explicitly paged briefing can split governance. Repeat ownership
+  // on each record so a continuation remains attributable to its spec.
+  private static List<Object> governanceItems(List<Object> rules) {
+    var items=new ArrayList<Object>();
+    for (Object raw:rules) {
+      var rule=(Map<?,?>)compact(raw);
+      if (!rule.containsKey("spec")) { items.add(rule); continue; }
+      for (var entry:rule.entrySet()) {
+        String field=entry.getKey().toString();
+        if (field.equals("spec")) continue;
+        if (entry.getValue() instanceof List<?> records) {
+          for (var value:records) items.add(Map.of("spec",rule.get("spec"),field,List.of(value)));
+        } else items.add(Map.of("spec",rule.get("spec"),field,entry.getValue()));
+      }
+    }
+    return items;
+  }
+
   private static String digest(Object value) {
-    try {
-      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-          .digest(Json.write(value).getBytes(StandardCharsets.UTF_8)));
-    } catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+    return WorkspaceState.hash(WorkspaceState.canonical(Json.MAPPER.convertValue(value,Object.class)));
   }
 
   private static int size(Object o) { return Json.write(o).getBytes(StandardCharsets.UTF_8).length; }
 
   static Map<String,Object> finish(Map<String,Object> result,Query q) {
-    int estimate=measure(result,q);
-    if (!q.strict() || estimate<=q.tokenBudget()) return result;
+    if (measure(result,q)<=q.tokenBudget() || !q.strict()) return result;
     var error=new LinkedHashMap<String,Object>();
+    int minimum=minimum(result);
     error.put("status","insufficient_budget");
-    error.put("estimatedMinimumBudget",estimate);
+    error.put("estimatedMinimumBudget",minimum);
+    if (minimum>100000) error.put("narrowScope",true);
     error.put("revision",result.get("revision"));
     if (q.offset()>0) error.put("offset",q.offset());
     measure(error,q);
     return error;
   }
 
-  static int measure(Map<String,Object> result,Query q) {
-    result.put("tokenBudget",q.tokenBudget());
-    result.put("budgetExceeded",false);
-    result.put("estimatedTokens",0);
-    for (int i=0;i<5;i++) {
-      int previous=(int)result.get("estimatedTokens");
-      int estimate=(size(result)+2)/3;
-      result.put("estimatedTokens",estimate);
-      result.put("budgetExceeded",estimate>q.tokenBudget());
-      if (estimate==previous) break;
+  // Solve the width of both numeric fields against the successful response.
+  // Never toggle the boolean inside the fixed point: false takes one more byte.
+  static int minimum(Map<String,Object> result) {
+    var probe=new LinkedHashMap<>(result);
+    int budget=128;
+    while (true) {
+      int needed=estimate(probe,budget,false);
+      if (needed<=budget) return budget;
+      budget=needed;
     }
-    return (int)result.get("estimatedTokens");
+  }
+
+  private static int estimate(Map<String,Object> result,int budget,boolean exceeded) {
+    result.put("tokenBudget",budget);
+    result.put("budgetExceeded",exceeded);
+    int tokens=0;
+    while (true) {
+      result.put("estimatedTokens",tokens);
+      int next=(size(result)+2)/3;
+      if (next==tokens) return tokens;
+      tokens=next;
+    }
+  }
+
+  static int measure(Map<String,Object> result,Query q) {
+    int cost=estimate(result,q.tokenBudget(),false);
+    if (cost>q.tokenBudget() && !q.strict()) return estimate(result,q.tokenBudget(),true);
+    return cost;
   }
 }
