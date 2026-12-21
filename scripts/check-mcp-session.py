@@ -69,7 +69,8 @@ def exercise(p, version):
         assert "outside affectedRepositories" in warnings and "unprojected" in warnings, warnings
     tool("add_spec_affected_repository", **repo, **spec)
     tool("upsert_spec_repository_change", True, **spec, **repo, role="read", summary="Read only", dryRun=True)
-    tool("add_spec_affected_repository", **repo, **spec, dryRun=False)
+    written = tool("add_spec_affected_repository", **repo, **spec, dryRun=False)
+    assert written.get("object") is None
     tool("upsert_spec_repository_change", **spec, **repo, role="read", summary="Read only", dryRun=False)
     tool("map_repository_component", **component, archimateType="ApplicationComponent", dryRun=False)
     ctx = tool("get_architecture_context_for_spec", **spec)
@@ -88,6 +89,22 @@ def exercise(p, version):
          source="missing", target=req)], dryRun=False)
     assert tool("get_architecture_view", viewId="trace")["relationships"][0]["source"] == app
     assert "unprojected" not in str(tool("validate_workspace"))
+    fmt = tool("get_workspace_format")
+    tx = dict(expectedRevision=fmt["workspaceRevision"], transactionId="test-session",
+              operations=[dict(operation="upsertElement", element=dict(id="new",type="Goal",name="Updated")),
+                          dict(operation="upsertRequirement", specId="SPEC-001",
+                               requirement=dict(id="FR-004",description="Test strict context"))])
+    preview = tool("apply_workspace_changes", **tx)
+    assert preview["status"] == "VALID" and tool("get_workspace_format")==fmt
+    tx.update(dryRun=False, proposalHash=preview["proposalHash"])
+    receipt = tool("apply_workspace_changes", **tx)
+    assert receipt["status"]=="COMMITTED" and receipt==tool("apply_workspace_changes", **tx)
+    assert receipt["workspaceRevision"]==tool("get_workspace_format")["workspaceRevision"]
+    brief = tool("get_task_context", **spec, requirementIds=["FR-004"], task="analysis",
+                 budgetMode="strict", tokenBudget=1200, includeEvidence=False)
+    assert brief["estimatedTokens"]<=1200 and not brief["budgetExceeded"]
+    assert "governance" in brief and "FR-004" in str(brief["elements"])
+    print("strict context", brief["estimatedTokens"], brief.get("status","OK"))
     print("scope, mappings, warnings, dry run and atomic validation OK")
 
 

@@ -71,6 +71,8 @@ final class ArchitectureSources {
     if (origins==null) return;
     if (part.elements()!=null) for (var e : part.elements()) if (e!=null) origins.put(e.id(),file);
     if (part.relationships()!=null) for (var r : part.relationships()) if (r!=null) origins.put(r.id(),file);
+    for (var v : part.views()) if (v!=null) origins.put(v.id(),file);
+    for (var p : part.viewpoints()) if (p!=null) origins.put(p.id(),file);
   }
 
   private static void include(Set<Path> files, Path path) throws IOException {

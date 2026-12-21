@@ -2167,7 +2167,7 @@ public class YamlWorkspaceWriter {
             });
   }
 
-  void awaitPendingSpecIndexing() {
+  public void awaitPendingSpecIndexing() {
     try {
       pendingSpecIndexing.get();
     } catch (InterruptedException e) {

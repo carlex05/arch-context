@@ -17,13 +17,30 @@ public final class TaskContextService {
   public record Query(String task,List<String> requirementIds,String specId,String repositoryId,
       String viewpoint,List<String> stakeholders,List<String> concerns,String detail,Integer maxDepth,
       Integer tokenBudget,String plateauId,List<String> domains,List<String> aspects,
-      Map<String,Rule> traversal,Boolean includeDerived,String revision,String elementId) {
+      Map<String,Rule> traversal,Boolean includeDerived,String revision,String elementId,
+      String budgetMode,String includeGuidelines,String includeChangeLog,Boolean includeArchitecture,
+      Boolean includeEvidence,Boolean architectureOnly,Integer offset,Integer pageSize) {
+    boolean strict() { return "strict".equals(budgetMode); }
     public Query {
       if (!present(task) || !List.of("implementation","design","analysis","testing","impact").contains(task))
         throw new IllegalArgumentException("Invalid task");
       requirementIds=values(requirementIds);
       if (requirementIds.isEmpty() || requirementIds.size()>32)
         throw new IllegalArgumentException("Supply 1..32 requirementIds");
+      budgetMode=Objects.requireNonNullElse(budgetMode,"soft");
+      boolean strict="strict".equals(budgetMode);
+      includeGuidelines=Objects.requireNonNullElse(includeGuidelines,strict?"applicable":"all");
+      includeChangeLog=Objects.requireNonNullElse(includeChangeLog,"none");
+      architectureOnly=Boolean.TRUE.equals(architectureOnly);
+      includeArchitecture=!Boolean.FALSE.equals(includeArchitecture);
+      includeEvidence=!architectureOnly && !Boolean.FALSE.equals(includeEvidence);
+      offset=Objects.requireNonNullElse(offset,0);
+      if (!Set.of("soft","strict").contains(budgetMode) ||
+          !Set.of("all","applicable","none").contains(includeGuidelines) ||
+          !Set.of("none","all").contains(includeChangeLog) || (architectureOnly && !includeArchitecture) ||
+          (pageSize!=null && (!strict || pageSize<1 || pageSize>500)) ||
+          offset<0 || (offset>0 && (!strict || !present(revision))))
+        throw new IllegalArgumentException("Invalid scope or pagination. Use strict mode and revision for subsequent pages");
       stakeholders=values(stakeholders);
       concerns=values(concerns);
       domains=values(domains);
@@ -71,7 +88,9 @@ public final class TaskContextService {
     TaskSources sources=new TaskSources(root,model,g,q);
     String revision=digest(List.of(graph,model,origins,sources.revisionInputs,
         Arrays.asList(q.task(),q.requirementIds(),q.specId(),q.repositoryId(),q.viewpoint(),
-            q.stakeholders(),q.concerns(),q.maxDepth(),q.plateauId(),q.domains(),q.aspects(),q.traversal())));
+            q.stakeholders(),q.concerns(),q.maxDepth(),q.plateauId(),q.domains(),q.aspects(),q.traversal(),q.budgetMode(),q.includeGuidelines(),q.architectureOnly(),q.includeArchitecture(),q.includeEvidence(),q.includeChangeLog(),q.includeDerived())));
+    if (q.offset()>0 && (expand || q.elementId()!=null || operation.equals("assess_context")))
+      throw new IllegalArgumentException("This operation has no continuation");
     if (q.revision()!=null && !revision.equals(q.revision()))
       throw new IllegalArgumentException("Context changed. Refresh get_task_context before expanding.");
     if (q.elementId()!=null && !(expand || operation.equals("explain_context")))
@@ -84,18 +103,24 @@ public final class TaskContextService {
     result.put("task",q.task());
     result.put("viewpoints",g.viewpoints());
     if (expand) result.put("expandedElement",q.elementId());
+    if (!q.includeArchitecture() && (expand || operation.equals("explain_context")))
+      throw new IllegalArgumentException("Expansion and paths require architecture");
     if (q.plateauId()!=null) result.put("plateauId",q.plateauId());
     var impacts=graph.impacts().stream().filter(i->g.roots.contains(i.requirementId()))
         .filter(i->q.plateauId()==null || g.paths.containsKey(i.goalId())).toList();
     assess(g,sources,q,impacts);
     result.put("coverage",sources.gaps.isEmpty()?"checks-passed":"incomplete");
     result.put("gaps",sources.gaps);
+    if (q.architectureOnly() || q.includeGuidelines().equals("none")) {
+      result.put("governanceScope",q.architectureOnly()?"architecture-only":"guidelines-excluded");
+      result.put("coverage","incomplete");
+    }
     result.put("roots",g.roots);
     result.put("selectedCount",g.paths.size());
     if (!g.skippedLinks.isEmpty()) result.put("unsupportedLinkEndpoints",g.skippedLinks);
     if (operation.equals("assess_context")) return finish(result,q);
     if (operation.equals("explain_context")) {
-      int remaining=q.tokenBudget()*3-size(result)-180;
+      int remaining=q.strict()?Integer.MAX_VALUE:q.tokenBudget()*3-size(result)-180;
       var reasons=new LinkedHashMap<String,Object>();
       for (String id : g.paths.keySet()) {
         if (q.elementId()!=null && !id.equals(q.elementId())) continue;
@@ -114,11 +139,13 @@ public final class TaskContextService {
         result.put("steps",ids.stream().map(g.selected::get).filter(Objects::nonNull).toList());
         result.put("sources",ids.stream().map(origins::get).filter(Objects::nonNull).distinct().toList());
       }
+      if (!q.includeEvidence()) result.remove("sources");
+      if (q.strict() && q.elementId()==null) return ContextPages.paths(result,q,reasons);
       return finish(result,q);
     }
 
-    result.put("governance",sources.rules);
-    if (q.task().equals("impact")) {
+    if (!q.architectureOnly()) result.put("governance",sources.rules);
+    if (q.task().equals("impact") && q.includeEvidence()) {
       result.put("measurements",impacts.stream().map(i->{
         if (q.detail().equals("evidence") || i.observations().isEmpty()) return i;
         return new Impact(i.id(),i.requirementId(),i.goalId(),i.metric(),i.unit(),i.baseline(),i.target(),
@@ -148,7 +175,7 @@ public final class TaskContextService {
     order.addAll(g.paths.keySet());
     result.put("omittedCount",0);
     result.put("available",omitted);
-    int remaining=q.tokenBudget()*3-size(result)-180;
+    int remaining=q.strict()?Integer.MAX_VALUE:q.tokenBudget()*3-size(result)-180;
     for (String id : order) {
       Element e=g.nodes.get(id);
       var step=g.paths.get(id);
@@ -158,12 +185,13 @@ public final class TaskContextService {
               && (sources.primary.contains(id) || e.type().endsWith("Interface") || e.type().equals("Service")
                   || (step.depth()==1 && step.edge().type().equals("Realization") && q.repositoryId()==null)));
       Object node=full?e:Map.of("id",id,"type",e.type(),"name",e.name(),"detail","summary");
-      var refs=docs.getOrDefault(id,List.of());
+      var refs=q.includeEvidence()?docs.getOrDefault(id,List.of()):List.<ArchitectureContextService.Provenance>of();
       int cost=size(node)+size(refs)+(step.edge()==null?0:size(step.edge()))+4;
       var fileRefs=new LinkedHashMap<String,String>();
       if (origins.containsKey(id)) fileRefs.put(id,origins.get(id));
       if (step.edge()!=null && origins.containsKey(step.edge().id()))
         fileRefs.put(step.edge().id(),origins.get(step.edge().id()));
+      if (!q.includeEvidence()) fileRefs.clear();
       cost+=size(fileRefs);
       if (!required.contains(id) && (expand || !included.contains(step.from()) || cost>remaining)) {
         if (omitted.size()<10 && remaining>size(id)+8) {
@@ -187,14 +215,14 @@ public final class TaskContextService {
       if (edgeIds.contains(r.id()) || !included.contains(r.source()) || !included.contains(r.target())) continue;
       int cost=size(r)+size(Map.of(r.id(),origins.get(r.id())))+1;
       if (cost<=remaining) {
-        files.put(r.id(),origins.get(r.id()));
+        if (q.includeEvidence()) files.put(r.id(),origins.get(r.id()));
         links.add(r);
         remaining-=cost;
       }
     }
     result.put("omittedRelationshipCount",g.selected.size()-links.size());
     if (!expand && links.size()<g.selected.size()) result.put("coverage","incomplete");
-    if (!sources.detailItems.isEmpty() && !expand) {
+    if (!sources.detailItems.isEmpty() && !expand && !q.architectureOnly()) {
       var details=new ArrayList<Object>();
       for (Object item : sources.detailItems) {
         int cost=size(item)+1;
@@ -217,6 +245,14 @@ public final class TaskContextService {
       result.put("derived",retained);
       result.put("omittedDerivedCount",facts.size()-retained.size());
     }
+    if (!q.includeEvidence()) {
+      result.remove("provenance");
+      result.remove("sourceFiles");
+    }
+    if (!q.includeArchitecture())
+      for (var key : List.of("elements","relationships","provenance","sourceFiles","derived","available",
+           "omittedCount","omittedRelationshipCount","omittedDerivedCount")) result.remove(key);
+    if (q.strict() && !expand) return ContextPages.briefing(result,q,required);
     return finish(result,q);
   }
 
@@ -278,7 +314,19 @@ public final class TaskContextService {
 
   private static int size(Object o) { return Json.write(o).getBytes(StandardCharsets.UTF_8).length; }
 
-  private static Map<String,Object> finish(Map<String,Object> result,Query q) {
+  static Map<String,Object> finish(Map<String,Object> result,Query q) {
+    int estimate=measure(result,q);
+    if (!q.strict() || estimate<=q.tokenBudget()) return result;
+    var error=new LinkedHashMap<String,Object>();
+    error.put("status","insufficient_budget");
+    error.put("estimatedMinimumBudget",estimate);
+    error.put("revision",result.get("revision"));
+    if (q.offset()>0) error.put("offset",q.offset());
+    measure(error,q);
+    return error;
+  }
+
+  static int measure(Map<String,Object> result,Query q) {
     result.put("tokenBudget",q.tokenBudget());
     result.put("budgetExceeded",false);
     result.put("estimatedTokens",0);
@@ -289,6 +337,6 @@ public final class TaskContextService {
       result.put("budgetExceeded",estimate>q.tokenBudget());
       if (estimate==previous) break;
     }
-    return result;
+    return (int)result.get("estimatedTokens");
   }
 }

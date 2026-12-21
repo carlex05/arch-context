@@ -33,6 +33,7 @@ public class WorkspaceService {
     lines.add(WorkspaceFormatService.BACKUPS + "/");
     lines.add(".migration.lock");
     lines.add(".workspace-*.tmp");
+    lines.add(".transactions/");
     Files.write(
         gi, String.join(System.lineSeparator(), lines).concat(System.lineSeparator()).getBytes());
     if (newWorkspace) new WorkspaceFormatService().initializeNew(root);

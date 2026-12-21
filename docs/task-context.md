@@ -160,3 +160,48 @@ links on affected components. An existing edge alone does not prove complete cov
 
 Run `python3 scripts/check-mcp-session.py` after packaging to exercise persistent
 stdio sessions and disposable workspace edits with both supported test versions.
+
+## Strict task budgets (AC-18)
+
+```json
+{
+  "task": "analysis",
+  "specId": "SPEC-001",
+  "requirementIds": ["FR-001"],
+  "maxDepth": 1,
+  "budgetMode": "strict",
+  "tokenBudget": 1200,
+  "includeGuidelines": "applicable",
+  "includeChangeLog": "none",
+  "includeArchitecture": true,
+  "includeEvidence": false
+}
+```
+
+The default remains `soft`. Strict mode checks the compact UTF-8 JSON text,
+including counters and pagination metadata, and sends a single text payload.
+The byte-based estimate can differ from a provider tokenizer. When mandatory
+content cannot fit, use `estimatedMinimumBudget` from `insufficient_budget` or
+narrow the scope. Treat this status as an incomplete response.
+
+Strict mode scopes repository changes by requirement and filters unrelated
+spec-linked decisions. `applicable` (strict default) checks explicit guideline
+`relatedSpecs` plus repository, language and type filters. Unassigned global
+rules still apply. `all` retains legacy repository matching. `none` excludes
+guidelines explicitly. `architectureOnly: true` excludes governance, details
+and evidence. Both exclusions mark coverage incomplete. Set
+`includeArchitecture: false` for a governance briefing without the graph.
+`includeEvidence: false` suppresses provenance, file references, ADR rationale
+and measurements. Set `includeChangeLog: "all"` to request optional spec history.
+
+For strict briefings and path listings repeat the same query with its returned
+`revision` and `offset` set to `nextOffset`. Keep selectors and detail unchanged.
+Set `pageSize` (1–500) to limit optional records. Merge pages by ID. Roots and
+mandatory governance repeat on briefing pages. Optional elements, relationships,
+details, measurements, provenance, derived facts and file references can arrive
+on different pages. A repeated offset with `nextItemMinimumBudget` means the next
+record needs more space. Raise the budget before retrying. Use `expand_context`
+with an element ID and the original selection to inspect one element.
+Spec write responses omit the full spec body. Read it explicitly if needed.
+
+For changes spanning several documents see [workspace transactions](workspace-transactions.md).

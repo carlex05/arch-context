@@ -12,6 +12,7 @@ final class TaskSources {
   private final YamlMapper yaml=new YamlMapper();
   private final Path dir;
   private final Set<String> repos=new TreeSet<>(), specs=new TreeSet<>(), decisions=new TreeSet<>();
+  private final Map<String,Set<String>> selected=new TreeMap<>();
   final List<Object> rules=new ArrayList<>();
   final Set<String> gaps=new TreeSet<>();
   final Map<String,String> specByRoot=new TreeMap<>();
@@ -22,6 +23,8 @@ final class TaskSources {
 
   TaskSources(Path root,Context model,TaskGraph graph,TaskContextService.Query q) throws IOException {
     dir=root.resolve(WorkspaceService.DIR);
+    for (var p : model.provenance()) if (graph.roots.contains(p.elementId()) && p.sourceId()!=null && p.specId()!=null)
+      selected.computeIfAbsent(p.specId(),k->new TreeSet<>()).add(p.sourceId());
     for (var p : model.provenance()) {
       if (!graph.roots.contains(p.elementId()) || p.specId()==null) continue;
       specByRoot.put(p.elementId(),p.specId());
@@ -74,6 +77,9 @@ final class TaskSources {
       var g=yaml.read(file).guideline;
       if (g==null) continue;
       revisionInputs.add(g);
+      if (q.includeGuidelines().equals("none") || q.architectureOnly()) continue;
+      if (q.includeGuidelines().equals("applicable") && !g.relatedSpecs().isEmpty()
+          && !intersects(specs,g.relatedSpecs())) continue;
       var a=g.appliesTo();
       boolean global=a==null || ((a.repositoryIds().isEmpty() || a.repositoryIds().contains("*"))
           && a.languages().isEmpty() && a.repositoryTypes().isEmpty());
@@ -87,6 +93,7 @@ final class TaskSources {
       if (adr==null) continue;
       revisionInputs.add(adr);
       boolean linked=decisions.remove(adr.id());
+      if (!linked && q.strict() && adr.relatedSpecs()!=null && !adr.relatedSpecs().isEmpty() && !intersects(specs,adr.relatedSpecs())) continue;
       if (!linked && !intersects(repos,adr.affectedRepositories()) && !intersects(specs,adr.relatedSpecs())) continue;
       if (!"accepted".equalsIgnoreCase(adr.status()) || present(adr.supersededBy())) {
         if (linked) gaps.add("verify-adr:"+adr.id());
@@ -94,7 +101,7 @@ final class TaskSources {
       }
       if (!present(adr.decision())) gaps.add("missing-decision:"+adr.id());
       rules.add(Map.of("adr",adr.id(),"decision",text(adr.decision(),"")));
-      if (q.detail().equals("evidence")) detailItems.add(Map.of("adr",adr.id(),
+      if (q.includeEvidence() && q.detail().equals("evidence")) detailItems.add(Map.of("adr",adr.id(),
           "context",text(adr.context(),""),"consequences",Objects.requireNonNullElse(adr.consequences(),List.of())));
     }
     decisions.forEach(id->gaps.add("missing-adr:"+id));
@@ -104,24 +111,30 @@ final class TaskSources {
     if (present(s.supersededBy()) || Set.of("obsolete","superseded","deprecated","cancelled","archived")
         .contains(text(s.status(),"").toLowerCase(Locale.ROOT)))
       throw new IllegalArgumentException("Inactive spec: "+s.id());
+    var selectedRequirements=selected.getOrDefault(s.id(),Set.of());
+    var scoped=s.repositoryChanges().stream().filter(c->!q.strict() || c.requirements().isEmpty()
+        || !Collections.disjoint(c.requirements(),selectedRequirements)).toList();
     if (q.repositoryId()==null) {
-      repos.addAll(s.affectedRepositories());
-      s.repositoryChanges().forEach(c->repos.add(c.repositoryId()));
+      for (String repo : s.affectedRepositories())
+        if (s.repositoryChanges().stream().noneMatch(c->repo.equals(c.repositoryId()))) repos.add(repo);
+      scoped.forEach(c->repos.add(c.repositoryId()));
     } else if (!s.affectedRepositories().contains(q.repositoryId())
         && s.repositoryChanges().stream().noneMatch(c->q.repositoryId().equals(c.repositoryId())))
       throw new IllegalArgumentException("Repository outside spec scope: "+q.repositoryId());
-    var changes=s.repositoryChanges().stream().filter(c->q.repositoryId()==null
+    var changes=scoped.stream().filter(c->q.repositoryId()==null
         || q.repositoryId().equals(c.repositoryId())).toList();
     Set<String> assigned=new TreeSet<>();
     for (var change : changes) assigned.addAll(change.acceptanceCriteria());
     var criteria=s.acceptanceCriteria().stream().filter(AcceptanceCriterion::implementable)
-        .filter(c->q.repositoryId()==null || assigned.isEmpty() || assigned.contains(c.id())).toList();
+        .filter(c->(!q.strict() && q.repositoryId()==null) || assigned.isEmpty() || assigned.contains(c.id())).toList();
     if (Set.of("implementation","design","testing").contains(q.task()) &&
         criteria.stream().noneMatch(c->present(c.description()))) gaps.add("acceptance:"+s.id());
     var constraints=s.structuredConstraints().stream().filter(Constraint::implementable).toList();
     var nfr=s.nonFunctionalRequirements().stream().filter(Requirement::implementable).toList();
     Map<String,Object> scope=new LinkedHashMap<>();
     scope.put("spec",s.id());
+    if ("all".equals(q.includeChangeLog()))
+      for (var entry : s.changeLog()) detailItems.add(Map.of("spec",s.id(),"change",entry));
     scope.put("goal",s.businessGoal());
     if (List.of("implementation","evidence").contains(q.detail()))
       for (var component : s.affectedComponents())
@@ -132,8 +145,10 @@ final class TaskSources {
     if (!nfr.isEmpty()) scope.put("nonFunctional",nfr);
     if (!s.outOfScope().isEmpty()) scope.put("excluded",s.outOfScope());
     if (!criteria.isEmpty()) {
-      if (q.task().equals("analysis") || q.task().equals("impact"))
-        detailItems.add(Map.of("spec",s.id(),"acceptance",criteria));
+      if (q.task().equals("analysis") || q.task().equals("impact")) {
+        if (q.strict()) for (var item : criteria) detailItems.add(Map.of("spec",s.id(),"acceptance",List.of(item)));
+        else detailItems.add(Map.of("spec",s.id(),"acceptance",criteria));
+      }
       else scope.put("acceptance",criteria);
     }
     if (!changes.isEmpty()) scope.put("repositoryChanges",changes);
@@ -149,7 +164,7 @@ final class TaskSources {
     }
     decisions.addAll(linked);
     for (var req : s.functionalRequirements())
-      if (req.implementable() && present(req.relatedAdr())) decisions.add(req.relatedAdr());
+      if ((!q.strict() || selectedRequirements.contains(req.id())) && req.implementable() && present(req.relatedAdr())) decisions.add(req.relatedAdr());
     for (var req : nfr) if (present(req.relatedAdr())) decisions.add(req.relatedAdr());
     for (var c : criteria) if (present(c.relatedAdr())) decisions.add(c.relatedAdr());
     for (var c : constraints) if (present(c.relatedAdr())) decisions.add(c.relatedAdr());

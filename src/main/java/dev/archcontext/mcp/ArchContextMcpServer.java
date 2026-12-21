@@ -5,6 +5,7 @@ import dev.archcontext.BuildInfo;
 import dev.archcontext.domain.Models.*;
 import dev.archcontext.service.McpContextService;
 import dev.archcontext.service.WorkspaceFormatService;
+import dev.archcontext.service.WorkspaceTransactions;
 import dev.archcontext.service.ArchitectureContextService;
 import dev.archcontext.service.Metamodel;
 import dev.archcontext.service.TaskContextService;
@@ -34,6 +35,7 @@ public class ArchContextMcpServer {
   static final int STRUCTURED_CONTENT_MAX_CHARS = 1_024;
 
   private final Path root;
+  private final WorkspaceTransactions transactions;
   private final McpContextService svc;
   private final YamlWorkspaceWriter writer;
   private final McpJsonMapper jsonMapper;
@@ -50,6 +52,7 @@ public class ArchContextMcpServer {
 
   ArchContextMcpServer(Path root, McpJsonMapper jsonMapper) {
     this.root = root;
+    this.transactions = new WorkspaceTransactions(root);
     this.svc = new McpContextService(root);
     this.writer = new YamlWorkspaceWriter(root);
     this.jsonMapper = jsonMapper;
@@ -148,6 +151,20 @@ public class ArchContextMcpServer {
 
   List<McpServerFeatures.SyncToolSpecification> toolSpecifications() {
     return List.of(
+        tool("apply_workspace_changes",
+            "Preview (default) or atomically commit ordered complete definitions. Get expectedRevision from get_workspace_format.workspaceRevision. Reuse transactionId only for identical retries.",
+            strictObjectSchema(Map.of(
+                "transactionId",stringProperty("Unique per change set"),
+                "expectedRevision",stringProperty("Workspace revision, not task revision"),
+                "dryRun",booleanProperty("Default true. Set false to commit"),
+                "proposalHash",stringProperty("Optional preview hash to verify"),
+                "operations",Map.of("type","array","minItems",1,"maxItems",256,
+                    "items",Map.of("type","object","required",List.of("operation"),
+                        "properties",Map.of("operation",Map.of("type","string","enum",List.of(
+                            "upsertRepository","upsertComponent","upsertResponsibility","upsertSpec",
+                            "upsertRequirement","upsertElement","upsertRelationship","upsertViewpoint","upsertView")))),
+                    "description","Each operation takes its lower camel case noun as a complete object with id, e.g. {operation: upsertElement, element: {id, type, name}}. Add repositoryId for component/responsibility or specId for functional requirement. Create parents first.")),
+                "transactionId","expectedRevision","operations"),transactions::apply),
         taskTool("get_task_context","Build a scoped briefing with evidence, governance, gaps and revision."),
         taskTool("expand_context","Repeat the original task selectors with revision and elementId for full detail."),
         taskTool("assess_context","Check modeled coverage and missing evidence for a task."),
@@ -166,7 +183,8 @@ public class ArchContextMcpServer {
               try {
                 var format = new WorkspaceFormatService();
                 return Map.of("formatVersion", format.detect(root), "metamodel", "ArchiMate",
-                    "metamodelVersion", WorkspaceFormatService.METAMODEL_VERSION);
+                    "metamodelVersion", WorkspaceFormatService.METAMODEL_VERSION,
+                    "workspaceRevision",transactions.revisionLocked());
               } catch (IOException e) {
                 throw new IllegalStateException(e);
               }
@@ -195,13 +213,7 @@ public class ArchContextMcpServer {
                 "viewpoints",arrayProperty("id, name, stakeholders, concerns, elementTypes, relationshipTypes"),
                 "views",arrayProperty("id, viewpoint, elements and relationships as ID lists"),
                 "dryRun",booleanProperty("Preview changes")),List.of()),
-            args -> {
-              try {
-                return new dev.archcontext.service.ArchitectureWriter().upsert(root,args);
-              } catch (IOException e) {
-                throw new IllegalArgumentException(e.getMessage(),e);
-              }
-            }),
+            transactions::architectureLocked),
         tool(
             "map_repository_component",
             "Project an existing component as an ArchiMate type, preserving its local type and metadata. Defaults to preview.",
@@ -1441,7 +1453,15 @@ public class ArchContextMcpServer {
       fields.put(key,Map.of("type","array","items",Map.of("type","string")));
     fields.put("detail",Map.of("type","string","enum",List.of("overview","architecture","design","implementation","evidence")));
     fields.put("maxDepth",integerProperty("0..8, default 3"));
-    fields.put("tokenBudget",integerProperty("Soft budget 128..100000, estimated UTF-8 bytes / 3"));
+    fields.put("budgetMode",Map.of("type","string","enum",List.of("soft","strict")));
+    fields.put("includeGuidelines",Map.of("type","string","enum",List.of("applicable","all","none")));
+    fields.put("includeChangeLog",Map.of("type","string","enum",List.of("none","all")));
+    fields.put("includeArchitecture",booleanProperty("Include graph, default true"));
+    fields.put("architectureOnly",booleanProperty("Graph only, explicitly excludes governance and evidence"));
+    fields.put("includeEvidence",booleanProperty("Include measurements and provenance"));
+    fields.put("pageSize",integerProperty("Strict mode, optional records per page, 1..500"));
+    fields.put("offset",integerProperty("Repeat query with revision and nextOffset in strict mode"));
+    fields.put("tokenBudget",integerProperty("JSON text budget 128..100000, estimated UTF-8 bytes / 3"));
     fields.put("includeDerived",booleanProperty("Return proven inferences on delivered edges"));
     fields.put("traversal",Map.of("type","object","description","Allowlist keyed by ArchiMate relationship type",
         "additionalProperties",strictObjectSchema(Map.of("direction",stringProperty("incoming, outgoing or both"),
@@ -1475,6 +1495,9 @@ public class ArchContextMcpServer {
     try {
       Supplier<Object> work = () -> handler.call(arguments == null ? Map.of() : arguments);
       Object data = name.equals("get_server_info") ? work.get() : workspaceRequest(name, work);
+      if (data instanceof WriteResult w && (w.object() instanceof Spec ||
+          (w.object() instanceof Map<?,?> related && related.values().stream().anyMatch(Spec.class::isInstance))))
+        data = new WriteResult(w.changed(),w.dryRun(),w.updatedFiles(),w.summary(),w.validation(),null);
       String content = Json.write(data);
       boolean isToolError =
           (data instanceof WriteResult result && !result.validation().errors().isEmpty())
@@ -1483,7 +1506,7 @@ public class ArchContextMcpServer {
           McpSchema.CallToolResult.builder()
               .content(List.of(new McpSchema.TextContent(content)))
               .isError(isToolError);
-      if (shouldIncludeStructuredContent(content)) {
+      if (shouldIncludeStructuredContent(content) && !(arguments!=null && "strict".equals(arguments.get("budgetMode")))) {
         builder.structuredContent(Map.of("data", Json.MAPPER.convertValue(data, Object.class)));
       }
       return builder.build();
@@ -1507,7 +1530,11 @@ public class ArchContextMcpServer {
       return serializeRequest(() -> {
         activeTool = name;
         try {
-          return work.get();
+          if ("apply_workspace_changes".equals(name)) return work.get();
+          return transactions.locked(() -> {
+            try { return work.get(); }
+            finally { writer.awaitPendingSpecIndexing(); }
+          });
         } finally {
           activeTool = null;
         }

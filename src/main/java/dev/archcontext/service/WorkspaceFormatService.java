@@ -134,6 +134,7 @@ public final class WorkspaceFormatService {
     try (FileChannel channel = FileChannel.open(lock, StandardOpenOption.CREATE,
              StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
          FileLock ignored = channel.lock()) {
+      new WorkspaceTransactions(root).recover();
       if (Files.exists(dir.resolve(MANIFEST), LinkOption.NOFOLLOW_LINKS)) {
         new ArchitectureContextService().validate(root, read(root));
         return;
@@ -205,6 +206,7 @@ public final class WorkspaceFormatService {
     lines.add(BACKUPS + "/");
     lines.add(LOCK);
     lines.add(".workspace-*.tmp");
+    lines.add(".transactions/");
     Path staging = Files.createTempFile(dir, ".workspace-", ".tmp");
     try {
       Files.writeString(staging, String.join("\n", lines) + "\n");

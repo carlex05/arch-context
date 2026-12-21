@@ -98,7 +98,7 @@ class ArchContextMcpServerTest {
         Set.of(
             "get_task_context","assess_context","expand_context","explain_context","analyze_impact",
             "get_server_info",
-            "get_workspace_format",
+            "get_workspace_format","apply_workspace_changes",
             "get_architecture_metamodel",
             "get_change_impact",
             "get_business_impact",
@@ -170,6 +170,10 @@ class ArchContextMcpServerTest {
             "validate_spec_repository_coverage"),
         tools.keySet());
 
+    for (String field : List.of("expectedRevision","operations","transactionId"))
+      assertRequired(tools.get("apply_workspace_changes"),field);
+    for (String field : List.of("budgetMode","includeGuidelines","includeEvidence","architectureOnly","offset","pageSize"))
+      assertProperty(tools.get("get_task_context"),field);
     assertStrictNoArgSchema(tools.get("get_server_info"));
     assertStrictNoArgSchema(tools.get("get_solution_context"));
     assertStrictNoArgSchema(tools.get("list_active_specs"));
