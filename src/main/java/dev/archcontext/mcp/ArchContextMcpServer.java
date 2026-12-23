@@ -8,6 +8,7 @@ import dev.archcontext.service.WorkspaceFormatService;
 import dev.archcontext.service.WorkspaceTransactions;
 import dev.archcontext.service.ArchitectureContextService;
 import dev.archcontext.service.Metamodel;
+import dev.archcontext.service.ArchitectureExchange;
 import dev.archcontext.service.TaskContextService;
 import dev.archcontext.service.YamlWorkspaceWriter;
 import dev.archcontext.util.Json;
@@ -246,6 +247,10 @@ public class ArchContextMcpServer {
                 throw new IllegalStateException(e);
               }
             }),
+        exchangeTool("get_exchange_compatibility", "Report all AMEFF 3.1 projection decisions and blockers.", false),
+        exchangeTool("export_archimate_model", "Return AMEFF 3.1 XML and the projection report when ready.", false),
+        exchangeTool("validate_archimate_exchange", "Check supported AMEFF XML and native graph rules. Reports XSD status separately.", true),
+        exchangeTool("import_archimate_model", "Return a standalone ArchiMate 4 manifest for review without modifying the workspace.", true),
         tool(
             "get_architecture_metamodel",
             "List supported element types with their domains, aspects and relationship vocabulary.",
@@ -1482,6 +1487,29 @@ public class ArchContextMcpServer {
     });
   }
 
+  private McpServerFeatures.SyncToolSpecification exchangeTool(
+      String name, String description, boolean input) {
+    var schema = input
+        ? strictObjectSchema(Map.of("xml", stringProperty("AMEFF XML content")), "xml")
+        : strictObjectSchema(Map.of("mappings", stringProperty("Optional YAML document with target and mappings")), List.of());
+    return tool(name, description, schema, args -> {
+      try {
+        var adapter = new ArchitectureExchange();
+        String configured = System.getenv("ARCHCONTEXT_AMEFF_SCHEMA_DIR");
+        Path schemas = configured == null || configured.isBlank() ? null : Path.of(configured);
+        if (input) {
+          var manifest = adapter.review(requiredString(args, "xml"), schemas);
+          if ("import_archimate_model".equals(name)) return manifest;
+          return Map.of("valid", true, "schemaValidated", schemas != null);
+        }
+        var result = adapter.translate(root, optionalString(args, "mappings"), schemas);
+        return "get_exchange_compatibility".equals(name) ? result.report() : result;
+      } catch (Exception ex) {
+        throw new IllegalArgumentException("AMEFF exchange failed: " + ex.getMessage(), ex);
+      }
+    });
+  }
+
   private McpServerFeatures.SyncToolSpecification tool(
       String name, String description, Map<String, Object> inputSchema, ToolHandler handler) {
     McpSchema.Tool tool =
@@ -1548,7 +1576,7 @@ public class ArchContextMcpServer {
           if (name.startsWith("get_") || name.startsWith("list_") || name.startsWith("validate_")
               || name.startsWith("suggest_") || java.util.Set.of("resources/read","assess_context",
                  "explain_context","expand_context","analyze_impact","derive_architecture_relationships",
-                 "search_context","resolve_repository_by_path").contains(name)) return transactions.read(work);
+                 "search_context","export_archimate_model","import_archimate_model","resolve_repository_by_path").contains(name)) return transactions.read(work);
           return transactions.locked(() -> {
             try { return work.get(); }
             finally { writer.awaitPendingSpecIndexing(); }

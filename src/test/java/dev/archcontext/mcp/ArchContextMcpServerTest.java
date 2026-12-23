@@ -100,6 +100,8 @@ class ArchContextMcpServerTest {
             "get_server_info",
             "get_workspace_format","apply_workspace_changes",
             "get_architecture_metamodel",
+            "get_exchange_compatibility", "export_archimate_model",
+            "import_archimate_model", "validate_archimate_exchange",
             "get_change_impact",
             "get_business_impact",
             "get_architecture_view",

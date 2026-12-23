@@ -170,13 +170,39 @@ public class ArchContextCli implements Callable<Integer> {
   @Command(name = "model-export", description = "Export the architecture graph to a new file")
   static class ModelExport implements Callable<Integer> {
     @Option(names = "--root") Path root;
-    @Option(names = "--output", required = true) Path output;
-    @Option(names = "--ameff", description = "Use the shared AMEFF 3.1 subset instead of YAML")
+    @Option(names = "--output") Path output;
+    @Option(names = "--ameff", description = "Use AMEFF 3.1 instead of YAML")
     boolean xml;
     @Option(names = "--schema-dir", description = "Validate XML using local AMEFF 3.1 schemas")
     Path schemaDir;
+    @Option(names = "--compatibility", defaultValue = "strict", description = "strict or auto")
+    String compatibility;
+    @Option(names = "--compatibility-report", description = "Print JSON diagnostics without exporting")
+    boolean report;
+    @Option(names = "--mappings", description = "AMEFF-3.1 YAML mappings by element ID")
+    Path mappings;
     public Integer call() throws Exception {
-      new ArchitectureExchange().exportModel(resolveRoot(root), output, xml, schemaDir);
+      try {
+        if (report == (output != null)) throw new IllegalArgumentException("Specify either --output or --compatibility-report");
+        if (!Set.of("strict", "auto").contains(compatibility)) throw new IllegalArgumentException("Expected strict or auto");
+        var adapter = new ArchitectureExchange();
+        if (report || compatibility.equals("auto")) {
+          if (!xml) throw new IllegalArgumentException("Use --ameff for compatibility options");
+          var result = adapter.translate(resolveRoot(root), mappings == null ? null : Files.readString(mappings), schemaDir);
+          if (report || !result.report().ready()) {
+            System.out.println(dev.archcontext.util.Json.write(result.report()));
+            return result.report().ready() ? 0 : 2;
+          }
+          result.report().warnings().forEach(System.err::println);
+          Files.writeString(output, result.xml(), StandardOpenOption.CREATE_NEW);
+        } else {
+          if (mappings != null) throw new IllegalArgumentException("Use --compatibility auto with --mappings");
+          adapter.exportModel(resolveRoot(root), output, xml, schemaDir);
+        }
+      } catch (Exception ex) {
+        System.err.println("model-export failed (" + ex.getClass().getSimpleName() + ") " + ex.getMessage());
+        return 1;
+      }
       return 0;
     }
   }

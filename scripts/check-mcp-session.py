@@ -58,6 +58,11 @@ def exercise(p, version):
             break
         time.sleep(0.2)
     assert tool("get_workspace_format")["formatVersion"] == "1.0"
+    assert tool("get_exchange_compatibility")["ready"]
+    xml = tool("export_archimate_model")["xml"]
+    assert tool("validate_archimate_exchange", xml=xml)["valid"]
+    assert tool("import_archimate_model", xml=xml)["metamodelVersion"] == "4"
+    tool("validate_archimate_exchange", True, xml="<invalid/>")
     print("800 concurrent requests and follow-up OK")
     spec = dict(specId="SPEC-001")
     repo = dict(repositoryId="extra-api")

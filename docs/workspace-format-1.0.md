@@ -126,11 +126,61 @@ Export places nodes without coordinates on a grid. Visual IDs are generated.
 The outer model ID and name are transport metadata and are regenerated.
 Audience order and redundant overrides may be normalized.
 
-Use globally unique XML identifiers. Every stakeholder must belong to at least
-one concern. Unsupported content such as nested nodes, styles, localized labels,
-organization folders, profiles, impact records, multiplicities and types with
-no shared mapping causes an error. For example, a generic Service alone does
-not tell the adapter which 3.1 layer to use. Keep the YAML as the source of truth.
+### AC-21 — project an ArchiMate 4 workspace for Archi
+
+Use globally unique XML identifiers. The default strict export accepts only
+shared concepts and requires every stakeholder to belong to a concern. For
+the explicit AMEFF 3.1 projection, run the report first.
+
+```sh
+archcontext model-export --root ./workspace --ameff --compatibility-report
+archcontext model-export --root ./workspace --ameff --compatibility auto --output architecture.xml
+```
+
+The report is JSON on stdout. Exit code 0 means ready, 2 means unresolved
+projection issues, and 1 indicates an execution or validation failure.
+Report mode never creates an XML file. Auto export checks the complete
+projection and reads the XML back before creating a new file. Existing
+files are never replaced. A model without views will have no diagrams.
+
+The adapter uses Assignment from layer-specific active elements and Access
+to typed objects as evidence. Assignment, composition, aggregation,
+specialization and realization between common concepts propagate that
+evidence in both directions. These are translation heuristics. Review the
+decisions, especially when behavior crosses layers. Names and IDs never
+decide the layer. Conflicting or absent evidence requires a human choice.
+Function, Service, Event, Process and Collaboration have Business,
+Application and Technology alternatives. Role only supports BusinessRole.
+A non-business role requires semantic review before choosing that mapping.
+
+Add `--mappings mappings.yaml` to the report or auto command for explicit
+choices. Unrecognized IDs, mismatched type families and unknown targets
+are rejected. An override takes precedence over graph evidence.
+
+```yaml
+target: AMEFF-3.1
+mappings:
+  read-orders: ApplicationFunction
+```
+
+Import reverses layer-specific types to their common ArchiMate 4 types.
+Keep the mapping file for future exports. Allowed element types in a
+viewpoint expand to all supported layer equivalents. Some tools ignore
+custom viewpoints. Profiles, attributes, impact measurements, multiplicities
+and unrepresentable viewpoint classifications or audiences travel as JSON
+in the string model property `ArchContext.extensions.v1`. Treat this XML
+as sensitive if the model contains internal metrics or evidence. Removing
+the property loses those extensions. The importer supports the ArchContext
+subset. Third-party additions such as nested nodes, styles, other properties,
+localized labels and organization folders may prevent reimport.
+
+The MCP tools `get_exchange_compatibility` and `export_archimate_model`
+accept an optional inline YAML string in `mappings`. The latter returns
+`report` and `xml` (null if blocked). `validate_archimate_exchange` and
+`import_archimate_model` take inline `xml`. Import returns a manifest for
+review. All four tools are read-only. Set `ARCHCONTEXT_AMEFF_SCHEMA_DIR`
+on the MCP server to enable local XSD validation. Check `schemaValidated`
+separately from projection readiness.
 
 For offline validation add `--schema-dir /path/to/schemas` to either XML command.
 Provide trusted copies of archimate3_Model.xsd, archimate3_View.xsd,
